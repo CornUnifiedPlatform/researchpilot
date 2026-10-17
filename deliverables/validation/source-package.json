@@ -1,0 +1,10 @@
+{
+  "file": "deliverables/competition/ResearchPilot_源码.zip",
+  "sha256": "577c91b8f3d811babaf2b62de5751a6d9b7cd1eace8ae0c75d4ec14af85d85d0",
+  "file_count": 53,
+  "bytes": 415249,
+  "credential_matches": 0,
+  "includes_environment_file": false,
+  "includes_environment_template": true,
+  "scope": "Application source, tests, scripts, docs, dependency locks; no runtime datasets, dependencies, credentials or previous research outputs."
+}

@@ -1,0 +1,13 @@
+{
+  "status": "failed",
+  "message": "Run ended as failed (research_failed): no such column: run_id",
+  "recorded_at": "2026-10-17T20:00:16.693895+00:00",
+  "run_id": "46f32c74d11144b49560f6431897acff",
+  "run_status": "failed",
+  "current_stage": "experiment",
+  "error": {
+    "code": "research_failed",
+    "message": "no such column: run_id",
+    "recoverable": true
+  }
+}

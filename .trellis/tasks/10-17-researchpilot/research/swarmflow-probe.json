@@ -1,0 +1,15 @@
+{
+  "status": "ok",
+  "model": "gpt-6-astra",
+  "structured_result_matches": true,
+  "event_count": 5,
+  "event_kinds": [
+    "agent_completed",
+    "agent_started",
+    "phase",
+    "workflow_completed",
+    "workflow_started"
+  ],
+  "tokens": 452,
+  "seconds": 2.01
+}

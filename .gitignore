@@ -1,0 +1,23 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+node_modules/
+frontend/dist/
+data/
+logs/
+.tmp/
+.DS_Store
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+playwright-report/
+test-results/
+# Downloaded copies and intermediate archives are retained locally; the final
+# verified bundle and its manifest are the portable, versioned delivery.
+deliverables/demo/*/artifacts/
+deliverables/archive/

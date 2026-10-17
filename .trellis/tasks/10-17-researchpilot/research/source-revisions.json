@@ -1,0 +1,32 @@
+[
+  {
+    "repo": "aiming-lab/AutoResearchClaw",
+    "branch": "main",
+    "sha": "be4ba4755bf1b52220f25e13b2293b5956590070",
+    "url": "https://github.com/aiming-lab/AutoResearchClaw/commit/be4ba4755bf1b52220f25e13b2293b5956590070"
+  },
+  {
+    "repo": "SakanaAI/AI-Scientist-v3",
+    "branch": "main",
+    "sha": "2b8aa39285c35aaca3b0e06dd121061ef8a2d854",
+    "url": "https://github.com/SakanaAI/AI-Scientist-v3/commit/2b8aa39285c35aaca3b0e06dd121061ef8a2d854"
+  },
+  {
+    "repo": "OpenLAIR/dr-claw",
+    "branch": "main",
+    "sha": "d51b64e13bae8247d41efc9e631b81ee76b9cb9f",
+    "url": "https://github.com/OpenLAIR/dr-claw/commit/d51b64e13bae8247d41efc9e631b81ee76b9cb9f"
+  },
+  {
+    "repo": "openJiuwen-ai/jiuwenswarm",
+    "branch": "develop",
+    "sha": "660d28b26c70390ac1ac8f48dc1513dd149983ed",
+    "url": "https://github.com/openJiuwen-ai/jiuwenswarm/commit/660d28b26c70390ac1ac8f48dc1513dd149983ed"
+  },
+  {
+    "repo": "openJiuwen-ai/agent-core",
+    "branch": "develop",
+    "sha": "f9f50368d526dde64cd3ad10473956b660a50694",
+    "url": "https://github.com/openJiuwen-ai/agent-core/commit/f9f50368d526dde64cd3ad10473956b660a50694"
+  }
+]

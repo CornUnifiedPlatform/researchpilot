@@ -1,0 +1,8 @@
+{
+  "guided_run_id": "c6e1f139fd20452b9a04197db5af9d96",
+  "cancelled_run_id": "81ce66e46a8b4ff4a78532adb59f4d6a",
+  "live_pause_resume": "passed",
+  "browser_create": "passed",
+  "queued_cancel_no_model_calls": "passed",
+  "page_errors": []
+}

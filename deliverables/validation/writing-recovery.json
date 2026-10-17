@@ -1,0 +1,34 @@
+{
+  "run_id": "805a18a8cfcd464f9d4c2b51c1f64e96",
+  "revision": 3,
+  "status": "queued",
+  "budgets": {
+    "max_calls": 24,
+    "max_tokens": 160000,
+    "cpu_seconds": 1200
+  },
+  "usage": {
+    "calls": 8,
+    "tokens": 73277,
+    "cpu_seconds": 15
+  },
+  "interventions": [
+    {
+      "id": "3e690ddde1b4466a81848101732655e3",
+      "instruction": "Add KNN imputation as a prespecified additional baseline alongside median imputation; retain both models, training fractions 0.5 and 1.0, missingness 0.0, 0.2 and 0.4, seeds 11, 23 and 37, and test_size 0.25. Run the full 72-condition comparison and regenerate analysis and manuscript. Disclose that KNN neighbor distances use raw feature units, so the experiment compares these fixed pipelines, not optimized imputation.",
+      "revision_id": 2,
+      "restart_from": "plan",
+      "created_at": "2026-10-17T20:14:01.548687Z",
+      "effective_at": "experiment"
+    },
+    {
+      "id": "82f4008c6f664637bb2bbbe8ff5216fc",
+      "instruction": "仅基于已完成的72次实测与24组汇总重新撰写中文论文。最终方案同时包含中位数与KNN填补；保留全部比较条件和真实负结果，按实际执行参数描述方法及联合拟合预测耗时，不沿用旧研究提案中的未执行步骤。",
+      "revision_id": 3,
+      "restart_from": "writing",
+      "created_at": "2026-10-17T20:36:59.615442Z",
+      "effective_at": "writing"
+    }
+  ],
+  "page_errors": []
+}

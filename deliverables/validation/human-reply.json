@@ -1,0 +1,36 @@
+{
+  "id": "c6e1f139fd20452b9a04197db5af9d96",
+  "status": "running",
+  "human_events": [
+    {
+      "schema_version": 1,
+      "run_id": "c6e1f139fd20452b9a04197db5af9d96",
+      "revision_id": "c6e1f139fd20452b9a04197db5af9d96:r1",
+      "attempt_id": "bc7afa818e614abcb8f984091d1cd4c1",
+      "seq": 39,
+      "kind": "human_prompt",
+      "timestamp": "2026-10-17T20:19:19.347562Z",
+      "stage": null,
+      "payload": {
+        "correlation_id": "Guided human checkpoint:researcher_review:0",
+        "prompt": "ResearchPilot 已生成实验方案，请确认后继续；如需调整，请写明约束或修改意见。"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "c6e1f139fd20452b9a04197db5af9d96",
+      "revision_id": "c6e1f139fd20452b9a04197db5af9d96:r1",
+      "attempt_id": "system",
+      "seq": 41,
+      "kind": "human_reply_sent",
+      "timestamp": "2026-10-17T20:20:36.961299Z",
+      "stage": null,
+      "payload": {
+        "correlation_id": "Guided human checkpoint:researcher_review:0",
+        "intervention_id": "f96fc6937e654bd0bda5c59871773f80",
+        "instruction": "批准当前实验方案，请按现有参数继续完成实验和中文论文。"
+      }
+    }
+  ],
+  "page_errors": []
+}

@@ -1,0 +1,13 @@
+{
+  "status": "failed",
+  "message": "Run ended as failed (research_failed): session token budget exhausted: 113023/62585",
+  "recorded_at": "2026-10-17T20:39:32.793944+00:00",
+  "run_id": "805a18a8cfcd464f9d4c2b51c1f64e96",
+  "run_status": "failed",
+  "current_stage": "review",
+  "error": {
+    "code": "research_failed",
+    "message": "session token budget exhausted: 113023/62585",
+    "recoverable": true
+  }
+}

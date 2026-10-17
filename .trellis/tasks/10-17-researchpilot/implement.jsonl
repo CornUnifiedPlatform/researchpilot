@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Single-owner API/event contracts and end-to-end state/data flow"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Inspect reuse and avoid overlapping workflow engines"}
+{"file": ".trellis/tasks/10-17-researchpilot/research/autoresearchclaw.md", "reason": "Verified stage/artifact and CPU/evidence patterns with caveats"}
+{"file": ".trellis/tasks/10-17-researchpilot/research/scientist-drclaw.md", "reason": "Evaluator/workbench patterns and upstream license boundaries"}
+{"file": ".trellis/tasks/10-17-researchpilot/research/source-status.md", "reason": "Verified package versions, environment and model preference"}
+{"file": ".trellis/tasks/10-17-researchpilot/research/openjiuwen.md", "reason": "Published Swarmflow API, worker configuration, observer and human-reply integration"}
+{"file": ".trellis/tasks/10-17-researchpilot/research/integration-contract.md", "reason": "Shared public API, ownership and scientific tool interfaces for parallel implementation"}

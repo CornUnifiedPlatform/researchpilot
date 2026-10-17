@@ -1,0 +1,21 @@
+{
+  "configured_credential_matches": 0,
+  "environment_files": 0,
+  "archives": [
+    {
+      "path": "deliverables/competition/ResearchPilot_源码.zip",
+      "members": 53,
+      "sha256": "577c91b8f3d811babaf2b62de5751a6d9b7cd1eace8ae0c75d4ec14af85d85d0"
+    },
+    {
+      "path": "deliverables/competition/ResearchPilot_参赛展示.pptx",
+      "members": 66,
+      "sha256": "ce008dec61303d30bce39a91fda764ddbcffb5c3050c35b9fd8fc16aed20f9d7"
+    },
+    {
+      "path": "deliverables/demo/805a18a8cfcd464f9d4c2b51c1f64e96/bundle.zip",
+      "members": 47,
+      "sha256": "bc465f35915a02ce7374aab280437ed5c168731de12eb70f0c3e299344ee2137"
+    }
+  ]
+}

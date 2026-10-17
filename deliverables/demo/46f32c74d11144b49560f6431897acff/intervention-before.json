@@ -1,0 +1,733 @@
+{
+  "id": "46f32c74d11144b49560f6431897acff",
+  "topic": "On the Wine dataset, how do training sample size and simulated MCAR feature missingness affect lightweight classification? Compare logistic regression and random forest using median imputation, training fractions 0.5 and 1.0, missingness 0.0, 0.2 and 0.4, and seeds 11, 23 and 37. Keep a 25% stratified holdout and fixed model settings. Report descriptive accuracy, macro-F1 and runtime without significance or novelty claims.",
+  "status": "running",
+  "current_stage": "experiment",
+  "active_revision": 1,
+  "mode": "auto",
+  "language": "zh",
+  "dataset": "wine",
+  "requested_model": "gpt-6-astra",
+  "actual_models": [
+    "gpt-6-astra"
+  ],
+  "created_at": "2026-10-17T19:58:45.404417Z",
+  "updated_at": "2026-10-17T20:00:11.538991Z",
+  "budgets": {
+    "max_calls": 24,
+    "max_tokens": 80000,
+    "cpu_seconds": 1200
+  },
+  "usage": {
+    "calls": 3,
+    "tokens": 19358,
+    "cpu_seconds": 0
+  },
+  "last_event_seq": 29,
+  "error": null,
+  "stages": [
+    {
+      "key": "brief",
+      "title": "研究问题",
+      "status": "completed",
+      "detail": null
+    },
+    {
+      "key": "literature",
+      "title": "文献调研",
+      "status": "completed",
+      "detail": null
+    },
+    {
+      "key": "plan",
+      "title": "实验设计",
+      "status": "completed",
+      "detail": null
+    },
+    {
+      "key": "experiment",
+      "title": "CPU 实验",
+      "status": "running",
+      "detail": null
+    },
+    {
+      "key": "analysis",
+      "title": "结果分析",
+      "status": "pending",
+      "detail": null
+    },
+    {
+      "key": "writing",
+      "title": "论文撰写",
+      "status": "pending",
+      "detail": null
+    },
+    {
+      "key": "review",
+      "title": "证据核查",
+      "status": "pending",
+      "detail": null
+    },
+    {
+      "key": "export",
+      "title": "成果整理",
+      "status": "pending",
+      "detail": null
+    }
+  ],
+  "brief": {
+    "title": "Wine 数据集上训练样本量与 MCAR 特征缺失对逻辑回归和随机森林的影响：CPU 描述性对照研究",
+    "research_question": "在 scikit-learn Wine 数据集上，对种子 11、23、37 分别固定 25% 分层留出测试集后，使用剩余训练池的 0.5 或 1.0、将训练与测试特征独立按 0.0、0.2 或 0.4 的概率模拟 MCAR 缺失并进行训练内中位数插补时，固定设置的逻辑回归与随机森林的测试准确率、宏平均 F1 和单线程 CPU 耗时如何变化？",
+    "scope": "仅使用 sklearn.datasets.load_wine() 的 178 条记录、13 个数值特征和 3 个类别，不使用外部数据、GPU、超参数搜索或交叉验证。每个种子用 train_test_split(test_size=0.25, stratify=y, random_state=seed) 划分一次，得到 133 条训练池记录与 45 条测试记录；同一分割在全部条件及模型间复用。训练比例 1.0 使用全部训练池，0.5 用分层 train_test_split(train_size=0.5, random_state=seed) 从训练池选取 66 条，成为全量训练的嵌套子集。每个种子用独立随机流为完整训练池和测试集分别生成逐单元独立均匀随机数，数值小于 p 的特征单元置为 NaN；p∈{0.0,0.2,0.4}，标签不缺失。复用随机数使缺失掩码随 p 嵌套，半量训练按原记录索引继承掩码，两模型共享相同掩码；记录实际缺失比例。所有预处理只在当前训练子集拟合。逻辑回归流水线为 SimpleImputer(strategy='median', keep_empty_features=True)、StandardScaler、LogisticRegression(C=1.0, penalty='l2', solver='lbfgs', max_iter=2000, tol=1e-4, class_weight=None, random_state=seed)。随机森林流水线为同设置插补器、RandomForestClassifier(n_estimators=100, criterion='gini', max_depth=None, min_samples_split=2, min_samples_leaf=1, max_features='sqrt', bootstrap=True, class_weight=None, n_jobs=1, random_state=seed)，不缩放。其余默认值随固定软件版本记录，不因结果调整。共 3×2×3×2=36 次拟合；记录收敛警告和异常，不静默重跑。CPU 单进程串行运行，限制 BLAS/OpenMP 为 1 线程，在同一硬件环境使用预先固定的随机执行顺序。以 perf_counter 分别测量流水线 fit 与 predict 的墙钟秒数，并报告二者之和；排除数据加载、划分、掩码生成和评分时间。测试准确率及 macro-F1（labels=[0,1,2], zero_division=0）均在全部 45 条留出记录上计算。",
+    "objectives": [
+      "实现可复现的 36 次拟合全因子实验，保存种子、样本索引、训练样本数、缺失概率、实际缺失比例、固定参数、软件版本、CPU 信息及线程限制，确保测试数据不参与插补、缩放或模型拟合。",
+      "逐次报告测试准确率、宏平均 F1、拟合耗时、预测耗时与总耗时；按模型×训练比例×缺失概率汇总三个种子的算术均值、标准差及最小—最大值，同时保留每个种子的原始结果。",
+      "计算种子内配对差值：相同模型与训练比例下 p=0.2、0.4 分别减去 p=0.0，相同模型与缺失水平下训练比例 1.0 减去 0.5，以及相同条件下随机森林减去逻辑回归；报告差值均值及范围，不进行显著性检验。",
+      "用按模型分面的缺失概率—性能曲线和耗时表描述样本量、缺失率及模型之间的关系；仅按预设方向检查假设是否获支持，不作统计显著性、因果机制或新颖性声明。"
+    ],
+    "hypotheses": [
+      "H1：对每种模型及每个训练比例，三个种子的平均准确率和平均宏 F1 均满足 p=0.0 > p=0.2 > p=0.4。任一组合中任一指标出现相等或反向变化，即不支持这一完整的单调下降假设。",
+      "H2：对每种模型及每个缺失概率，训练比例 1.0 相对 0.5 的种子内准确率差和宏 F1 差的均值均大于 0。任一组合中任一均值不大于 0，即不支持该假设。",
+      "H3：对每个训练比例与缺失概率，随机森林减去逻辑回归的种子内总耗时差的均值大于 0。任一条件中均值不大于 0，即不支持随机森林始终更耗时的假设。"
+    ],
+    "limitations": [
+      "Wine 是规模小、类别有限的单一数值数据集；每次测试仅 45 条记录、半量训练仅 66 条，准确率较离散，结果不推广为其他数据集或实际部署的普遍规律。",
+      "仅有三个种子，测试集之间可能重叠，且划分、缺失掩码和模型随机性共同变化；均值、标准差与范围仅为描述，不提供独立重复推断、置信区间或显著性结论。",
+      "逐单元 MCAR 与标签无关，且训练、测试使用相同缺失概率；不涵盖 MAR、MNAR、整列缺失、相关缺失或训练与部署缺失机制不同的情形。",
+      "固定模型设置、单一中位数插补和指定缩放方案使比较仅针对这两条流水线，而非模型家族的最优性能；若训练特征整列缺失，keep_empty_features=True 的常数填充退化行为须记录。",
+      "每次流水线仅计时一次，运行时很短，易受调度、缓存、后台负载及库实现影响；单线程墙钟耗时不是 CPU 时间或稳定的部署延迟基准，不测内存与能耗。",
+      "假设的方向判据仅适用于这组预设条件的描述性检验；若出现收敛警告或拟合失败，应明确披露，失败条件不能被解释为零性能，也不据此事后调参。"
+    ]
+  },
+  "plan": {
+    "schema_version": 1,
+    "dataset": "wine",
+    "data_path": null,
+    "target_column": null,
+    "models": [
+      "logistic_regression",
+      "random_forest"
+    ],
+    "sample_fractions": [
+      0.5,
+      1.0
+    ],
+    "missing_rates": [
+      0.0,
+      0.2,
+      0.4
+    ],
+    "imputations": [
+      "median"
+    ],
+    "seeds": [
+      11,
+      23,
+      37
+    ],
+    "test_size": 0.25
+  },
+  "sources": [
+    {
+      "id": "doi:10.26076/d5e1-3083",
+      "title": "Imputation for Random Forests",
+      "authors": [
+        "Joshua Young"
+      ],
+      "year": 2021,
+      "doi": "10.26076/d5e1-3083",
+      "url": "https://digitalcommons.usu.edu/gradreports/994",
+      "abstract": "This project introduces two new methods for imputation of missing data in random forests. The new methods are compared against other frequently used imputation methods, including those used in the randomForest package in R. To test the effectiveness of these methods, missing data are imputed into datasets that contain two missing data mechanisms including missing at random and missing completely at random. After imputation, random forests are run on the data and accuracies for the predictions are obtained. Speed is an important aspect in computing; the speeds for all the tested methods are also compared. One of the new methods is more accurate than the other, about as accurate as the most accurate method for data that are missing at random, but the speed for both methods is much slower with bigger datasets. It was not as accurate as other methods when data are missing completely at random",
+      "verification_status": "metadata_verified",
+      "available_text_scope": "abstract",
+      "evidence_level": "abstract",
+      "provider": "openalex",
+      "provider_ids": {
+        "openalex": "W2735101699",
+        "doi": "10.26076/d5e1-3083"
+      },
+      "retrieved_at": "2026-10-17T19:59:32.267234Z"
+    },
+    {
+      "id": "doi:10.1186/s40537-021-00516-9",
+      "title": "A survey on missing data in machine learning",
+      "authors": [
+        "Tlamelo Emmanuel",
+        "Thabiso Maupong",
+        "Dimane Mpoeleng",
+        "Thabo Semong",
+        "Banyatsang Mphago",
+        "Oteng Tabona"
+      ],
+      "year": 2021,
+      "doi": "10.1186/s40537-021-00516-9",
+      "url": "https://doi.org/10.1186/s40537-021-00516-9",
+      "abstract": "Machine learning has been the corner stone in analysing and extracting information from data and often a problem of missing values is encountered. Missing values occur because of various factors like missing completely at random, missing at random or missing not at random. All these may result from system malfunction during data collection or human error during data pre-processing. Nevertheless, it is important to deal with missing values before analysing data since ignoring or omitting missing values may result in biased or misinformed analysis. In literature there have been several proposals for handling missing values. In this paper, we aggregate some of the literature on missing data particularly focusing on machine learning techniques. We also give insight on how the machine learning approaches work by highlighting the key features of missing values imputation techniques, how they perform, their limitations and the kind of data they are most suitable for. We propose and evaluate two methods, the k nearest neighbor and an iterative imputation method (missForest) based on the random forest algorithm. Evaluation is performed on the Iris and novel power plant fan data with induced missing values at missingness rate of 5% to 20%. We show that both missForest and the k nearest neighbor can successfully handle missing values and offer some possible future research direction.",
+      "verification_status": "metadata_verified",
+      "available_text_scope": "abstract",
+      "evidence_level": "abstract",
+      "provider": "openalex",
+      "provider_ids": {
+        "openalex": "W3170657538",
+        "doi": "10.1186/s40537-021-00516-9"
+      },
+      "retrieved_at": "2026-10-17T19:59:32.267234Z"
+    },
+    {
+      "id": "doi:10.37745/ijmss.13/vol14n16879",
+      "title": "Enhancing Predictive Accuracy in Incomplete Datasets: A Comparative Evaluation of Missing-Data Imputation Methods",
+      "authors": [
+        "Jude Chukwura Obi",
+        "Ebere J. Odubuasi"
+      ],
+      "year": 2026,
+      "doi": "10.37745/ijmss.13/vol14n16879",
+      "url": "https://doi.org/10.37745/ijmss.13/vol14n16879",
+      "abstract": "Missing data remains one of the most persistent challenges in statistical modelling and machine learning, often degrading predictive accuracy and leading to biased inference when handled inappropriately. Although numerous imputation techniques have been developed, their comparative effectiveness under different missingness mechanisms remains an active area of research. This study comparatively evaluates four widely used imputation techniques: Mean Imputation, k-nearest neighbours (KNN), Multiple Imputation by Chained Equations (MICE), and Autoencoder-based Imputation, with respect to their ability to preserve predictive performance across multiple benchmark datasets. Seventeen datasets representing diverse application domains were employed. Artificial missingness was introduced under three missing-data mechanisms: Missing Completely at Random (MCAR), Missing at Random (MAR), and Missing Not at Random (MNAR). Following imputation, Random Forest models were fitted to the reconstructed datasets, and predictive performance was evaluated using the Root Mean Squared Error (RMSE). The original complete datasets served as the benchmark against which the performance of each imputation method was assessed. Comparative evaluation was conducted using absolute deviation from the benchmark RMSE, paired hypothesis tests, Bonferroni-adjusted multiple comparisons, and non-parametric tests where appropriate. The results demonstrate that Multiple Imputation consistently produced RMSE values closest to those obtained from the original complete datasets under all three missingness mechanisms. KNN imputation generally ranked second, whereas Mean Imputation and Autoencoder-based Imputation exhibited larger deviations from the benchmark, particularly under more challenging missingness conditions. Statistical analyses further showed that Multiple Imputation most consistently preserved the predictive characteristics of the original datasets, while the remaining methods displayed varying levels of performance depending on the missingness mechanism and dataset characteristics. The findings highlight the importance of selecting imputation methods according to both the missing-data mechanism and the intended predictive modelling objective. Overall, Multiple Imputation provides the most reliable and robust performance across heterogeneous datasets, making it an appropriate general-purpose imputation strategy for predictive analytics involving incomplete data.",
+      "verification_status": "metadata_verified",
+      "available_text_scope": "abstract",
+      "evidence_level": "abstract",
+      "provider": "openalex",
+      "provider_ids": {
+        "openalex": "W7210262394",
+        "doi": "10.37745/ijmss.13/vol14n16879"
+      },
+      "retrieved_at": "2026-10-17T19:59:32.267234Z"
+    },
+    {
+      "id": "doi:10.1109/tpami.2023.3263774",
+      "title": "Geometry- and Accuracy-Preserving Random Forest Proximities",
+      "authors": [
+        "Jake S. Rhodes",
+        "Adele Cutler",
+        "Kevin R. Moon"
+      ],
+      "year": 2023,
+      "doi": "10.1109/tpami.2023.3263774",
+      "url": "https://doi.org/10.1109/tpami.2023.3263774",
+      "abstract": "Random forests are considered one of the best out-of-the-box classification and regression algorithms due to their high level of predictive performance with relatively little tuning. Pairwise proximities can be computed from a trained random forest and measure the similarity between data points relative to the supervised task. Random forest proximities have been used in many applications including the identification of variable importance, data imputation, outlier detection, and data visualization. However, existing definitions of random forest proximities do not accurately reflect the data geometry learned by the random forest. In this paper, we introduce a novel definition of random forest proximities called Random Forest-Geometry- and Accuracy-Preserving proximities (RF-GAP). We prove that the proximity-weighted sum (regression) or majority vote (classification) using RF-GAP exactly matches the out-of-bag random forest prediction, thus capturing the data geometry learned by the random forest. We empirically show that this improved geometric representation outperforms traditional random forest proximities in tasks such as data imputation and provides outlier detection and visualization results consistent with the learned data geometry.",
+      "verification_status": "metadata_verified",
+      "available_text_scope": "abstract",
+      "evidence_level": "abstract",
+      "provider": "openalex",
+      "provider_ids": {
+        "openalex": "W4361982189",
+        "doi": "10.1109/tpami.2023.3263774"
+      },
+      "retrieved_at": "2026-10-17T19:59:32.267234Z"
+    },
+    {
+      "id": "doi:10.1007/s41060-025-00808-w",
+      "title": "Extended MetaLIRS: Meta-learning for Imputation and Regression Selection Model with Explainability for Different Missing Data Mechanisms",
+      "authors": [
+        "Işıl Baysal Erez",
+        "Jan Flokstra",
+        "Mannes Poel",
+        "Maurice van Keulen"
+      ],
+      "year": 2025,
+      "doi": "10.1007/s41060-025-00808-w",
+      "url": "https://doi.org/10.1007/s41060-025-00808-w",
+      "abstract": "Abstract Missing data can cause problems for model decision-making procedures, which is a ubiquitous problem in data science. Imputation is a popular and agile method to handle missing data that enables predictive models to work smoothly. Given the plethora of available imputers and regressors, selecting the appropriate pair for a specific problem can be challenging. Many search-based approaches, such as AutoML tools, require significant processing power and focus on developing the predictive model itself, often bypassing the imputation processes with only basic steps. Models based on a meta-learning approach, combining data characteristics and algorithm performance, can help in imputer and method selection for missing data. Nevertheless, enhancing confidence in resulting models’ decisions and ensuring transparency through explainability is crucial. In this paper, we present a novel meta-learning-based framework for imputer/regressor selection; this framework is called MetaLIRS. With MetaLIRS, we built three recommendation models for MCAR, MAR, and MNAR data mechanisms, respectively, achieving an accuracy ranging from 63% to 67%. These models are designed to select the best-fitting imputer/regressor pair in terms of RMSE values of regressors. The models were learned using 26 datasets with six imputation methods, six regression methods, six missing levels (1%, 5%, 10%, 30%, 50%, and 70%), and 33 meta-features derived from missing data. A limitation of the approach is that due to a group of imputer/regressor pairs with very low occurrence, the so-called “other” class, the recommender occasionally predicts the unhelpful “other”. The main scientific contribution is the MetaLIRS framework which provides interpretability for its recommendations, is resource-efficient for recommendation model outputs, and enables rapid selection of the best imputer/regressor pair for a specific dataset without exhaustive brute-force searching.",
+      "verification_status": "metadata_verified",
+      "available_text_scope": "abstract",
+      "evidence_level": "abstract",
+      "provider": "openalex",
+      "provider_ids": {
+        "openalex": "W4410849451",
+        "doi": "10.1007/s41060-025-00808-w"
+      },
+      "retrieved_at": "2026-10-17T19:59:32.267234Z"
+    },
+    {
+      "id": "doi:10.1016/j.jksuci.2022.12.011",
+      "title": "Missing values imputation using Fuzzy K-Top Matching Value",
+      "authors": [
+        "Azza Ali",
+        "Mervat Abu-Elkheir",
+        "Ahmed Atwan",
+        "Mohammed Mahfouz Elmogy"
+      ],
+      "year": 2022,
+      "doi": "10.1016/j.jksuci.2022.12.011",
+      "url": "https://doi.org/10.1016/j.jksuci.2022.12.011",
+      "abstract": "Missing data occurs when variables or observations are missing. Researchers exclude or impute influenced variables and data. This study proposes Fuzzy K-Top Matching Value (FKTM) for missing value imputation. It imputes missing numerical and categorical data with intelligent estimates based on similar records, decreasing bias. Expectation-maximization is used, where it employs fuzzy clustering to find a group of similar data and estimate them. We compare FKTM with original datasets on Immunotherapy and Cryotherapy. Multiple classification techniques are used on the imputed datasets. Random Forest achieved the best, with 93.3% for cryotherapy and 85.6% for Immunotherapy. The proposed approach is compared with Multivariate Imputation by Chained Equations (MICE) utilizing a Support Vector Machine. The proposed approach beats MICE with 82.2% accuracy. On the Cryotherapy dataset, the proposed approach surpasses existing strategies with 86.6% accuracy. Levene and Shapiro-Wilk were used to examine the homoscedasticity and normality of data after imputation. The proposed imputation procedure has no detrimental influence on the dataset. Finally, execution time and RMSE of imputed values are determined for three datasets with varied sample sizes and data dimensions. The proposed system exhibits a fast execution time and low RMSE. The proposed FKTM works well in experiments and looks promising.",
+      "verification_status": "metadata_verified",
+      "available_text_scope": "abstract",
+      "evidence_level": "abstract",
+      "provider": "openalex",
+      "provider_ids": {
+        "openalex": "W4313398329",
+        "doi": "10.1016/j.jksuci.2022.12.011"
+      },
+      "retrieved_at": "2026-10-17T19:59:32.267234Z"
+    }
+  ],
+  "experiments": null,
+  "analysis": null,
+  "paper_markdown": null,
+  "review": null,
+  "artifacts": [
+    {
+      "id": "64562edc542f44aab725581b4939316a",
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": 1,
+      "stage": "brief",
+      "kind": "evidence_json",
+      "name": "brief.json",
+      "relative_path": "revisions/r1/brief/brief.json",
+      "sha256": "6c295e3bcb0261e666cc78d40495b7684c6a34173c8835ce6218c531a7dba730",
+      "state": "valid",
+      "created_at": "2026-10-17T19:59:29.931130Z",
+      "download_url": "/api/artifacts/64562edc542f44aab725581b4939316a"
+    },
+    {
+      "id": "d47d59429192432397b720f2d778e56f",
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": 1,
+      "stage": "literature",
+      "kind": "evidence_json",
+      "name": "literature_review.json",
+      "relative_path": "revisions/r1/literature/literature_review.json",
+      "sha256": "2489bebd9c91c484b1a6c3f4829933237dbed10725866ba109a4c96295256046",
+      "state": "valid",
+      "created_at": "2026-10-17T20:00:00.983971Z",
+      "download_url": "/api/artifacts/d47d59429192432397b720f2d778e56f"
+    },
+    {
+      "id": "cf63db02048b4f7386375eb3c3ce43bd",
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": 1,
+      "stage": "literature",
+      "kind": "evidence_json",
+      "name": "sources.json",
+      "relative_path": "revisions/r1/literature/sources.json",
+      "sha256": "95e3d20bdfdf69ad43bdd4f1ad4095481d4ea036f19851e57b37b7615a51e83b",
+      "state": "valid",
+      "created_at": "2026-10-17T20:00:01.003605Z",
+      "download_url": "/api/artifacts/cf63db02048b4f7386375eb3c3ce43bd"
+    },
+    {
+      "id": "4791d3a41b5d48eeaf44a87aae83f4cb",
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": 1,
+      "stage": "plan",
+      "kind": "plan_json",
+      "name": "plan.json",
+      "relative_path": "revisions/r1/plan/plan.json",
+      "sha256": "da25c6b9a9c81a6bbdde27546d7bc3e09f63643266d8fe369d0e170d512ecce3",
+      "state": "valid",
+      "created_at": "2026-10-17T20:00:11.498466Z",
+      "download_url": "/api/artifacts/4791d3a41b5d48eeaf44a87aae83f4cb"
+    }
+  ],
+  "interventions": [],
+  "events": [
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "system",
+      "seq": 1,
+      "kind": "run_queued",
+      "timestamp": "2026-10-17T19:58:45.416448Z",
+      "stage": null,
+      "payload": {
+        "topic": "On the Wine dataset, how do training sample size and simulated MCAR feature missingness affect lightweight classification? Compare logistic regression and random forest using median imputation, training fractions 0.5 and 1.0, missingness 0.0, 0.2 and 0.4, and seeds 11, 23 and 37. Keep a 25% stratified holdout and fixed model settings. Report descriptive accuracy, macro-F1 and runtime without significance or novelty claims.",
+        "dataset": "wine"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 2,
+      "kind": "run_started",
+      "timestamp": "2026-10-17T19:58:45.432973Z",
+      "stage": null,
+      "payload": {
+        "revision": 1
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "system",
+      "seq": 3,
+      "kind": "stage_started",
+      "timestamp": "2026-10-17T19:58:45.457349Z",
+      "stage": "brief",
+      "payload": {
+        "title": "brief",
+        "detail": null
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 4,
+      "kind": "swarmflow_workflow_started",
+      "timestamp": "2026-10-17T19:58:53.439967Z",
+      "stage": "brief",
+      "payload": {
+        "message": "Workflow started, args: {\"task\": \"brief\", \"phase\": \"Research brief\", \"label\": \"research_problem_formulator\", \"prompt\": \"Turn this topic into a bounded, testable CPU-only study using the selected scikit-learn dataset. Do not claim novelty or cite sources. Return a precise question, scope, objectives, falsifiable hypotheses and limitations.\\nTopic: On the Wine dataset, how do training sample size and simulated MCAR feature missingness affect lightweight classification? Compare logistic regression and random forest using median imputation, training fractions 0.5 and 1.0, missingness 0.0, 0.2 and 0.4, and seeds 11, 23 and 37. Keep a 25% stratified holdout and fixed model settings. Report descriptive accuracy, macro-F1 and runtime without significance or novelty claims.\\nDataset: wine\\nLanguage"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 5,
+      "kind": "swarmflow_phase",
+      "timestamp": "2026-10-17T19:58:53.447928Z",
+      "stage": "brief",
+      "payload": {
+        "phase": "Research brief"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 6,
+      "kind": "swarmflow_agent_started",
+      "timestamp": "2026-10-17T19:58:53.460932Z",
+      "stage": "brief",
+      "payload": {
+        "phase": "Research brief",
+        "label": "research_problem_formulator"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 7,
+      "kind": "swarmflow_agent_completed",
+      "timestamp": "2026-10-17T19:59:29.890805Z",
+      "stage": "brief",
+      "payload": {
+        "phase": "Research brief",
+        "label": "research_problem_formulator",
+        "outcome": "{\"title\": \"Wine 数据集上训练样本量与 MCAR 特征缺失对逻辑回归和随机森林的影响：CPU 描述性对照研究\", \"research_question\": \"在 scikit-learn Wine 数据集上，对种子 11、23、37 分别固定 25% 分层留出测试集后，使用剩余训练池的 0.5 或 1.0、将训练与测试特征独立按 0.0、0.2 或 0.4 的概率模拟 MCAR 缺失并进行训练内中位数插补时，固定设置的逻辑回归与随机森林的测试准确率、宏平均 F1 和单线程 CPU 耗时如何变化？\", \"scope\": \"仅使用 sklearn.datasets.load_wine() 的 178 条记录、13 个数值特征和 3 个类别，不使用外部数据、GPU、超参数搜索或交叉验证。每个种子用 train_test_split(test_size=0.25, stratify=y, random_state=seed) 划分一次，得到 133 条训练池记录与 45 条测试记录；同一分割在全部条件及模型间复用。训练比例 1.0 使用全部训练池，0.5 用分层 train_test_split(train_size=0.5, random_state=seed) 从训练池选取 66 条，成为全量训练的嵌套子集。每个种子用独立随机流为完整训练池和测试集分别生成逐单元独立均匀随机数，数值小于 p 的特征单元置为 NaN；p∈{0.0,0.2,0.4}，标签不缺失。复用随机数使缺失掩码随 p 嵌套，半量训练按原记录索引继承掩码，两模型共享相同掩码；记录实际缺失比例。所有预处理只在当前训练子集拟合。逻辑回归流水线为 SimpleImputer(strategy='median', keep_empty_features=True)、StandardScaler、Logist",
+        "tokens": 4154
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 8,
+      "kind": "swarmflow_workflow_completed",
+      "timestamp": "2026-10-17T19:59:29.900536Z",
+      "stage": "brief",
+      "payload": {
+        "message": "Workflow completed, result: {\"title\": \"Wine 数据集上训练样本量与 MCAR 特征缺失对逻辑回归和随机森林的影响：CPU 描述性对照研究\", \"research_question\": \"在 scikit-learn Wine 数据集上，对种子 11、23、37 分别固定 25% 分层留出测试集后，使用剩余训练池的 0.5 或 1.0、将训练与测试特征独立按 0.0、0.2 或 0.4 的概率模拟 MCAR 缺失并进行训练内中位数插补时，固定设置的逻辑回归与随机森林的测试准确率、宏平均 F1 和单线程 CPU 耗时如何变化？\", \"scope\": \"仅使用 sklearn.datasets.load_wine() 的 178 条记录、13 个数值特征和 3 个类别，不使用外部数据、GPU、超参数搜索或交叉验证。每个种子用 train_test_split(test_size=0.25, stratify=y, random_state=seed) 划分一次，得到 133 条训练池记录与 45 条测试记录；同一分割在全部条件及模型间复用。训练比例 1.0 使用全部训练池，0.5 用分层 train_test_split(train_size=0.5, random_state=seed) 从训练池选取 66 条，成为全量训练的嵌套子集。每个种子用独立随机流为完整训练池和测试集分别生成逐单元独立均匀随机数，数值小于 p 的特征单元置为 NaN；p∈{0.0,0.2,0.4}，标签不缺失。复用随机数使缺失掩码随 p 嵌套，半量训练按原记录索引继承掩码，两模型共享相同掩码；记录实际缺失比例。所有预处理只在当前训练子集拟合。逻辑回归流水线为 SimpleImputer(strategy='median', keep_empty_features"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 9,
+      "kind": "artifact_created",
+      "timestamp": "2026-10-17T19:59:29.942046Z",
+      "stage": "brief",
+      "payload": {
+        "artifact_id": "64562edc542f44aab725581b4939316a",
+        "kind": "evidence_json",
+        "name": "brief.json"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "system",
+      "seq": 10,
+      "kind": "stage_completed",
+      "timestamp": "2026-10-17T19:59:29.966417Z",
+      "stage": "brief",
+      "payload": {
+        "title": "brief",
+        "detail": null
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "system",
+      "seq": 11,
+      "kind": "stage_started",
+      "timestamp": "2026-10-17T19:59:29.980075Z",
+      "stage": "literature",
+      "payload": {
+        "title": "literature",
+        "detail": null
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 12,
+      "kind": "swarmflow_workflow_started",
+      "timestamp": "2026-10-17T19:59:29.995144Z",
+      "stage": "literature",
+      "payload": {
+        "message": "Workflow started, args: {\"task\": \"literature\", \"phase\": \"Literature review\", \"label\": \"literature_researcher\", \"prompt\": \"As the literature researcher, first call the registered search_literature tool with a focused query derived from this research question. Do not invent sources. Then summarize only what returned titles and abstracts support, distinguishing metadata from abstract evidence. If no records are returned, say so and identify the evidence gap. Do not claim that a source supports a statement unless its available text supports it.\\nTopic: On the Wine dataset, how do training sample size and simulated MCAR feature missingness affect lightweight classification? Compare logistic regression and random forest using median imputation, training fractions 0.5 and 1.0, missingness 0.0, 0."
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 13,
+      "kind": "swarmflow_phase",
+      "timestamp": "2026-10-17T19:59:30.003979Z",
+      "stage": "literature",
+      "payload": {
+        "phase": "Literature review"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 14,
+      "kind": "swarmflow_agent_started",
+      "timestamp": "2026-10-17T19:59:30.032085Z",
+      "stage": "literature",
+      "payload": {
+        "phase": "Literature review",
+        "label": "literature_researcher"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 15,
+      "kind": "literature_tool_completed",
+      "timestamp": "2026-10-17T19:59:32.965280Z",
+      "stage": "literature",
+      "payload": {
+        "query": "Wine dataset missing data MCAR median imputation logistic regression random forest classification training sample size",
+        "result_count": 6
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 16,
+      "kind": "swarmflow_agent_completed",
+      "timestamp": "2026-10-17T20:00:00.951449Z",
+      "stage": "literature",
+      "payload": {
+        "phase": "Literature review",
+        "label": "literature_researcher",
+        "outcome": "{\"search_query\": \"Wine dataset missing data MCAR median imputation logistic regression random forest classification training sample size\", \"synthesis\": \"检索返回 6 条记录，均附有摘要。以下仅依据返回的题名、年份、DOI 与摘要；未核验全文，也未执行实验。元数据用于识别文献，不等同于对研究结论的支持。没有一条返回摘要明确报告所要求的 Wine 全因子实验，因此无法据此给出准确率、宏平均 F1 或单线程 CPU 耗时的数值及变化方向。\\n\\n最相关的摘要证据：\\n1. 《Imputation for Random Forests》（2021；DOI: 10.26076/d5e1-3083）。摘要描述在 MAR 与 MCAR 条件下比较随机森林缺失值插补方法，测量预测准确率与速度。摘要报告，新方法之一在 MAR 条件下接近最准确方法，但在 MCAR 条件下不及其他方法；两种新方法在较大数据集上速度慢得多。这支持将预测性能和运行时间同时纳入插补评估，但不支持关于 Wine、中位数插补、逻辑回归或训练比例效应的结论。“较大数据集速度慢”也不能等同于本任务中同一训练池 0.5 与 1.0 的配对效果。\\n2. 《A survey on missing data in machine learning》（2021；DOI: 10.1186/s40537-021-00516-9）。摘要区分 MCAR、MAR、MNAR，综述缺失值处理，并在 Iris 与电厂风机数据上以 5%—20% 的诱导缺失评估 KNN 与 missForest。它提供缺失机制及插补比较的背景，但不能证明中位数插补在 Wine 上的效果。missForest 插补也不",
+        "tokens": 9745
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 17,
+      "kind": "swarmflow_workflow_completed",
+      "timestamp": "2026-10-17T20:00:00.958328Z",
+      "stage": "literature",
+      "payload": {
+        "message": "Workflow completed, result: {\"search_query\": \"Wine dataset missing data MCAR median imputation logistic regression random forest classification training sample size\", \"synthesis\": \"检索返回 6 条记录，均附有摘要。以下仅依据返回的题名、年份、DOI 与摘要；未核验全文，也未执行实验。元数据用于识别文献，不等同于对研究结论的支持。没有一条返回摘要明确报告所要求的 Wine 全因子实验，因此无法据此给出准确率、宏平均 F1 或单线程 CPU 耗时的数值及变化方向。\\n\\n最相关的摘要证据：\\n1. 《Imputation for Random Forests》（2021；DOI: 10.26076/d5e1-3083）。摘要描述在 MAR 与 MCAR 条件下比较随机森林缺失值插补方法，测量预测准确率与速度。摘要报告，新方法之一在 MAR 条件下接近最准确方法，但在 MCAR 条件下不及其他方法；两种新方法在较大数据集上速度慢得多。这支持将预测性能和运行时间同时纳入插补评估，但不支持关于 Wine、中位数插补、逻辑回归或训练比例效应的结论。“较大数据集速度慢”也不能等同于本任务中同一训练池 0.5 与 1.0 的配对效果。\\n2. 《A survey on missing data in machine learning》（2021；DOI: 10.1186/s40537-021-00516-9）。摘要区分 MCAR、MAR、MNAR，综述缺失值处理，并在 Iris 与电厂风机数据上以 5%—20% 的诱导缺失评估 KNN 与 missForest。它提供缺失机制及插补比较的背景，但不能证明中位数插"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 18,
+      "kind": "artifact_created",
+      "timestamp": "2026-10-17T20:00:00.990818Z",
+      "stage": "literature",
+      "payload": {
+        "artifact_id": "d47d59429192432397b720f2d778e56f",
+        "kind": "evidence_json",
+        "name": "literature_review.json"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 19,
+      "kind": "artifact_created",
+      "timestamp": "2026-10-17T20:00:01.009688Z",
+      "stage": "literature",
+      "payload": {
+        "artifact_id": "cf63db02048b4f7386375eb3c3ce43bd",
+        "kind": "evidence_json",
+        "name": "sources.json"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "system",
+      "seq": 20,
+      "kind": "stage_completed",
+      "timestamp": "2026-10-17T20:00:01.023551Z",
+      "stage": "literature",
+      "payload": {
+        "title": "literature",
+        "detail": null
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "system",
+      "seq": 21,
+      "kind": "stage_started",
+      "timestamp": "2026-10-17T20:00:01.037798Z",
+      "stage": "plan",
+      "payload": {
+        "title": "plan",
+        "detail": null
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 22,
+      "kind": "swarmflow_workflow_started",
+      "timestamp": "2026-10-17T20:00:02.479829Z",
+      "stage": "plan",
+      "payload": {
+        "message": "Workflow started, args: {\"task\": \"plan\", \"phase\": \"Experiment plan\", \"label\": \"experiment_designer\", \"prompt\": \"Design a compact, reproducible CPU experiment using only the allowlisted schema. Use identical splits for compared conditions, at least three seeds, a limited Cartesian grid, and no parameter search on the holdout. Missingness is simulated MCAR. Keep the selected dataset fixed.\\nTopic: On the Wine dataset, how do training sample size and simulated MCAR feature missingness affect lightweight classification? Compare logistic regression and random forest using median imputation, training fractions 0.5 and 1.0, missingness 0.0, 0.2 and 0.4, and seeds 11, 23 and 37. Keep a 25% stratified holdout and fixed model settings. Report descriptive accuracy, macro-F1 and runtime without signif"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 23,
+      "kind": "swarmflow_phase",
+      "timestamp": "2026-10-17T20:00:02.491216Z",
+      "stage": "plan",
+      "payload": {
+        "phase": "Experiment plan"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 24,
+      "kind": "swarmflow_agent_started",
+      "timestamp": "2026-10-17T20:00:02.505324Z",
+      "stage": "plan",
+      "payload": {
+        "phase": "Experiment plan",
+        "label": "experiment_designer"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 25,
+      "kind": "swarmflow_agent_completed",
+      "timestamp": "2026-10-17T20:00:11.473544Z",
+      "stage": "plan",
+      "payload": {
+        "phase": "Experiment plan",
+        "label": "experiment_designer",
+        "outcome": "{\"schema_version\": 1, \"dataset\": \"wine\", \"data_path\": null, \"target_column\": null, \"imputations\": [\"median\"], \"missing_rates\": [0.0, 0.2, 0.4], \"models\": [\"logistic_regression\", \"random_forest\"], \"sample_fractions\": [0.5, 1.0], \"seeds\": [11, 23, 37], \"test_size\": 0.25}",
+        "tokens": 5459
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 26,
+      "kind": "swarmflow_workflow_completed",
+      "timestamp": "2026-10-17T20:00:11.479952Z",
+      "stage": "plan",
+      "payload": {
+        "message": "Workflow completed, result: {\"schema_version\": 1, \"dataset\": \"wine\", \"data_path\": null, \"target_column\": null, \"imputations\": [\"median\"], \"missing_rates\": [0.0, 0.2, 0.4], \"models\": [\"logistic_regression\", \"random_forest\"], \"sample_fractions\": [0.5, 1.0], \"seeds\": [11, 23, 37], \"test_size\": 0.25}"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "8fa40d67e2d240b4977c3f7ab300c1ab",
+      "seq": 27,
+      "kind": "artifact_created",
+      "timestamp": "2026-10-17T20:00:11.507117Z",
+      "stage": "plan",
+      "payload": {
+        "artifact_id": "4791d3a41b5d48eeaf44a87aae83f4cb",
+        "kind": "plan_json",
+        "name": "plan.json"
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "system",
+      "seq": 28,
+      "kind": "stage_completed",
+      "timestamp": "2026-10-17T20:00:11.520386Z",
+      "stage": "plan",
+      "payload": {
+        "title": "plan",
+        "detail": null
+      }
+    },
+    {
+      "schema_version": 1,
+      "run_id": "46f32c74d11144b49560f6431897acff",
+      "revision_id": "46f32c74d11144b49560f6431897acff:r1",
+      "attempt_id": "system",
+      "seq": 29,
+      "kind": "stage_started",
+      "timestamp": "2026-10-17T20:00:11.538991Z",
+      "stage": "experiment",
+      "payload": {
+        "title": "experiment",
+        "detail": null
+      }
+    }
+  ]
+}
