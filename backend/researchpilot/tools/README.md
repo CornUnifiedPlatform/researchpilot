@@ -1,6 +1,18 @@
 # Research tools
 
-These modules implement the scientific tool boundary used by the research workflow. They do not read `.env`, run model-generated code, or own run storage. Paths returned by the tools are relative to their supplied output directory.
+These modules implement the scientific tool boundary. They do not read `.env` or
+own run storage. The v2 workflow uses `GeneratedExecutionService` in
+`generated_execution.py` for isolated generated Python and LaTeX, and
+`PublicationService` in `publication/` for mandatory PDF delivery. Their controlled
+execution and publication contracts are documented in
+[`deploy/containers/README.md`](../../../deploy/containers/README.md) and
+[`publication/README.md`](publication/README.md).
+
+The functions documented below are the retained fixed-classification and legacy
+manuscript tools. Their optional host PDF behavior is not the publication path for
+`autoresearchclaw-23-v1`. They remain useful for legacy tests/records and bounded
+classification studies; they do not restrict the new scientific core to those
+datasets or authorize host execution of generated code.
 
 ## Literature
 

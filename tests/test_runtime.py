@@ -30,7 +30,7 @@ from researchpilot.tools.experiments import ExperimentPlan, experiment_execution
 def _service(tmp_path: Path) -> tuple[ResearchService, SQLiteStore]:
     settings = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
     store = SQLiteStore(settings)
-    return ResearchService(settings, store=store), store
+    return ResearchService(settings, store=store, engine=SwarmflowResearchEngine()), store
 
 
 async def test_registered_model_call_budget_counts_invokes_once_and_blocks_the_next(
@@ -55,10 +55,12 @@ async def test_registered_model_call_budget_counts_invokes_once_and_blocks_the_n
     service, store = _service(tmp_path)
     snapshot = store.create_run(
         RunCreate(
+            dataset="wine",
             topic="Measure classification with simulated missing data",
             budgets={"max_calls": 4},
         ),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     bridge = _RuntimeBridge(
         run_id=snapshot.id,
@@ -124,10 +126,12 @@ async def test_exhausted_token_budget_blocks_the_next_provider_request(
     service, store = _service(tmp_path)
     snapshot = store.create_run(
         RunCreate(
+            dataset="wine",
             topic="Measure classification with simulated missing data",
             budgets={"max_tokens": 1_000},
         ),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     service.update_usage(snapshot.id, tokens=1_000)
     bridge = _RuntimeBridge(
@@ -186,8 +190,9 @@ async def test_review_provider_request_budget_blocks_structured_output_retries(
 
     service, store = _service(tmp_path)
     snapshot = store.create_run(
-        RunCreate(topic="Measure classification with simulated missing data"),
+        RunCreate(dataset="wine", topic="Measure classification with simulated missing data"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     bridge = _RuntimeBridge(
         run_id=snapshot.id,
@@ -251,8 +256,9 @@ async def test_token_usage_is_recorded_once_from_successful_response_events(
 
     service, store = _service(tmp_path)
     snapshot = store.create_run(
-        RunCreate(topic="Measure classification with simulated missing data"),
+        RunCreate(dataset="wine", topic="Measure classification with simulated missing data"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     bridge = _RuntimeBridge(
         run_id=snapshot.id,
@@ -304,8 +310,13 @@ def test_manuscript_evidence_keeps_all_measurements_and_marks_legacy_execution(
 ) -> None:
     _, store = _service(tmp_path)
     snapshot = store.create_run(
-        RunCreate(topic="Measure classification with simulated missing data", language="zh"),
+        RunCreate(
+            dataset="wine",
+            topic="Measure classification with simulated missing data",
+            language="zh",
+        ),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     rows = [
         {
@@ -416,8 +427,9 @@ async def test_review_receives_paper_complete_measurements_and_reproduction_evid
 ) -> None:
     service, store = _service(tmp_path)
     snapshot = store.create_run(
-        RunCreate(topic="Measure classification with simulated missing data"),
+        RunCreate(dataset="wine", topic="Measure classification with simulated missing data"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     paper = "Complete paper start [@source-01] " + "x" * 17_000 + " PAPER-END-SENTINEL"
     summaries = [
@@ -680,8 +692,9 @@ async def test_review_receives_paper_complete_measurements_and_reproduction_evid
 def test_export_manifest_separates_review_gates_from_paper_generation(tmp_path: Path) -> None:
     _service_instance, store = _service(tmp_path)
     snapshot = store.create_run(
-        RunCreate(topic="Measure classification with simulated missing data"),
+        RunCreate(dataset="wine", topic="Measure classification with simulated missing data"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     store.update_state(
         snapshot.id,
@@ -726,8 +739,9 @@ async def test_writing_revision_rebuilds_missing_analysis_files(
 ) -> None:
     service, store = _service(tmp_path)
     snapshot = store.create_run(
-        RunCreate(topic="Measure classification with simulated missing data"),
+        RunCreate(dataset="wine", topic="Measure classification with simulated missing data"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     analysis = {
         "summary_path": "analysis/summary.csv",
@@ -817,10 +831,11 @@ async def test_unsupported_brief_is_saved_and_stops_before_literature(
         api_key="test-provider-key",
     )
     store = SQLiteStore(settings)
-    service = ResearchService(settings, store=store)
+    service = ResearchService(settings, store=store, engine=SwarmflowResearchEngine())
     snapshot = store.create_run(
-        RunCreate(topic="Design a laboratory process for a new battery chemistry"),
+        RunCreate(dataset="wine", topic="Design a laboratory process for a new battery chemistry"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     engine = service.engine
     assert isinstance(engine, SwarmflowResearchEngine)
@@ -842,14 +857,15 @@ async def test_unsupported_brief_is_saved_and_stops_before_literature(
         return unsupported_brief
 
     monkeypatch.setattr(engine, "_generate", fake_generate)
-    await service._execute(snapshot.id)
+    # The historical engine remains testable, but production no longer resumes
+    # legacy runs through the new workflow service.
+    with pytest.raises(ServiceError) as caught:
+        await engine.execute(snapshot, store, settings, RunControl(), service)
 
     result = store.get_snapshot(snapshot.id)
-    assert result.status.value == "failed"
-    assert result.error is not None
-    assert result.error.code == "unsupported_research_scope"
-    assert result.error.message == unsupported_brief["scope_fit_reason"]
-    assert result.error.recoverable is False
+    assert caught.value.code == "unsupported_research_scope"
+    assert caught.value.message == unsupported_brief["scope_fit_reason"]
+    assert caught.value.recoverable is False
     assert result.brief == unsupported_brief
     assert result.stages[0].status.value == "failed"
     assert result.stages[1].status.value == "pending"
@@ -879,8 +895,9 @@ async def test_human_checkpoint_wait_is_not_cancelled_by_stage_timeout(
 def test_brief_prompt_requires_topic_fit_before_reframing(tmp_path: Path) -> None:
     _service_instance, store = _service(tmp_path)
     snapshot = store.create_run(
-        RunCreate(topic="Design a laboratory process for a new battery chemistry"),
+        RunCreate(dataset="wine", topic="Design a laboratory process for a new battery chemistry"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     prompt = SwarmflowResearchEngine()._brief_prompt(snapshot)
 
@@ -891,8 +908,9 @@ def test_brief_prompt_requires_topic_fit_before_reframing(tmp_path: Path) -> Non
 def test_manuscript_evidence_file_is_registered_once(tmp_path: Path) -> None:
     service, store = _service(tmp_path)
     snapshot = store.create_run(
-        RunCreate(topic="A persisted test topic for CPU research"),
+        RunCreate(dataset="wine", topic="A persisted test topic for CPU research"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     evidence_path = (
         store.run_root(snapshot.id)
@@ -961,10 +979,12 @@ async def test_knn_raw_distance_limitation_is_present_in_paper_inputs(
     service, store = _service(tmp_path)
     snapshot = store.create_run(
         RunCreate(
+            dataset="wine",
             topic="Measure classification with simulated missing data",
             language="zh",
         ),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
     store.update_state(
         snapshot.id,

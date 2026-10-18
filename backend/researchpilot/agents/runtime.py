@@ -879,6 +879,7 @@ class SwarmflowResearchEngine:
                 model_client_config=client,
                 model_request_config=ModelRequestConfig(
                     model_name=model_name,
+                    reasoning_effort=settings.reasoning_effort,
                     max_tokens=(
                         _model_output_token_limit(
                             stage,

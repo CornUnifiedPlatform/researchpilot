@@ -1,5 +1,12 @@
 # ResearchPilot workbench contracts
 
+During the approved redesign, consume the backend's versioned 23-stage catalog,
+persisted reports/pending approval and deliverables projection. Explicit approve
+and revise replace guided resume-as-approval. PDF is the primary paper view;
+process/history is separate. These requirements supersede the legacy guided and
+Markdown presentation below. The active task's integration contract specifies
+the exact public DTOs; backend workflow-v2.md owns state and publication rules.
+
 ## 1. Scope / trigger
 
 Read before changing the Chinese React workbench, API types, live progress or
@@ -82,3 +89,38 @@ Correct: reset the cursor for each run and accept only events with that run ID.
 Wrong: reconnect the EventSource whenever an event increments the snapshot seq.
 Correct: keep a stable subscription, advance its cursor, and reconnect only on
 connection failure while a run still needs live updates.
+
+## Version 2 client contracts
+
+For `autoresearchclaw-23-v1`, obtain phase/stage definitions from `/api/workflow`.
+Manual waiting is a persisted exact-result decision. Render its report and separate
+approve/revise controls; neither reconnect, no-body resume nor closing the page
+provides consent. Submit `approval_id`, `expected_revision`, `execution_id` and a
+stable `idempotency_key`; preserve the exact request across an ambiguous failure
+and page reload for an explicit retry. Refresh on conflict.
+
+Use snapshot `state_version` and selected-run/generation identity to reject delayed
+responses. Events announce changes and advance a per-run cursor; they must not
+reconstruct scientific state or produce approvals. Keep SSE subscriptions stable.
+
+`VITE_API_ORIGIN` is resolved centrally in `api/client.ts` for REST, SSE and artifact
+links. Independent deployment must not accidentally send downloads to the frontend
+origin. Same-origin Vite proxy configuration is a separate server-side setting.
+
+PDF is the primary paper view. Use only the backend `deliverables` selection;
+show draft/blocked states honestly, and permit final export only when ready.
+A source revision immediately removes the previous current-paper selection even
+though its history artifacts remain. Final-stage changes return through paper
+revision, checks and recompilation; explain that effect before submission.
+
+New studies use their stage reports and registered artifacts for literature and
+experiment displays. Empty legacy `sources`/`experiments` fields do not imply no
+work was done in the new workflow. Keep final delivery groups separate from process
+and stale history. Historical eight-stage runs stay readable and require explicit
+clone to continue; cloning does not fabricate newly completed stages.
+
+Browser regressions are in `frontend/tests/workbench_browser.py`; cover same and
+separate origins, delayed stale responses, exact decision retry after reload,
+PDF selection invalidation, final/history separation and mobile overflow. Fixture
+screenshots prove the client contract; actual API research and PDF acceptance are
+additional release checks.

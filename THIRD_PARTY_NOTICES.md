@@ -1,33 +1,55 @@
-# 第三方组件与来源
+# Third-party components and provenance
 
-ResearchPilot 的自有代码及竞赛材料没有复制 AutoResearchClaw、AI-Scientist-v3 或 Dr. Claw 的代码、界面或图像。其功能只作为产品流程参考，具体说明见 [技术生态与来源说明](docs/competition/attribution.md)。下表列出本项目直接使用的运行依赖和构建依赖；间接依赖以已锁定的 `uv.lock` 和 `frontend/package-lock.json` 为准。上游许可证随安装的发行包分发。
+ResearchPilot incorporates a curated AutoResearchClaw scientific core and uses the
+actual official openJiuwen Swarmflow runtime. Dr. Claw and AI-Scientist-v3 remain
+product/workflow references; their code and UI resources are not distributed here.
 
-## 实际运行依赖
+## Incorporated AutoResearchClaw source
 
-| 组件 | 用途 | 上游许可证 |
-|---|---|---|
-| openjiuwen 0.1.19 | Swarmflow 智能体工作流与模型运行时 | Apache-2.0 |
-| FastAPI、Starlette、Uvicorn | 本机 HTTP API 服务 | MIT / BSD-3-Clause |
-| Pydantic | API 与研究计划数据校验 | MIT |
-| HTTPX | 书目服务请求 | BSD-3-Clause |
-| python-dotenv | 后端本机环境配置读取 | BSD-3-Clause |
-| python-multipart | CSV 上传解析 | Apache-2.0 |
-| NumPy、pandas、scikit-learn | CPU 数据处理、分类和实验指标 | BSD-3-Clause |
-| Matplotlib | 研究结果绘图 | PSF-based |
-| React、React DOM | 中文工作台 | MIT |
-| lucide-react | 界面图标 | ISC |
-| react-markdown、remark-gfm | 论文 Markdown 预览 | MIT |
-| TypeScript、Vite、@vitejs/plugin-react | 前端类型检查与构建 | Apache-2.0 / MIT |
-| pytest、pytest-asyncio、ruff | Python 开发检查 | MIT / MIT / MIT |
-| python-pptx、Pillow、Playwright | 中文演示文稿生成与交付检查 | MIT / HPND / Apache-2.0 |
+- Upstream: <https://github.com/aiming-lab/AutoResearchClaw>
+- Commit: `be4ba4755bf1b52220f25e13b2293b5956590070`
+- Tree: `06deee20510ad5a2f9b9e82718882ea3723c383f`
+- Downloaded archive SHA-256: `d09e6654177273a4f9dca208b2787c04c6d0b77a703b953ea7e7e11206b3e9fd`
+- Local distribution: `researchclaw-core==0.5.0+researchpilot.1`
+- Source: `vendor/autoresearchclaw-core/`
+- Copyright/license: Aiming Lab, MIT. Preserve its LICENSE and individual
+  template/style notices when redistributing sources or publication resources.
 
-版本范围和平台构建工具请以 `pyproject.toml`、`uv.lock`、`frontend/package.json` 和 `frontend/package-lock.json` 的解析结果为准。此表不是所有传递依赖的完整许可证文本；再分发时应保留所安装发行包附带的 LICENSE/NOTICE，并按锁文件生成面向目标平台的正式软件物料清单。
+This is a curated, modified incorporation, not an unmodified upstream CLI release.
+ResearchPilot owns persistent scheduling and exact-result manual approvals. Local
+ports replace direct provider calls and generated-code host execution. Publication
+requires a compiled current PDF and read-only final verification; citation repairs
+return through versioned writing/export instead of modifying a previously compiled
+candidate. The vendor provenance/patch record describes the incorporated files.
 
-## 竞赛项目参考
+## Runtime and development dependencies
 
-- AutoResearchClaw 声明 MIT。ResearchPilot 参考了阶段产物、证据检查与成果打包的设计方向，没有复制或打包它的源代码。
-- AI-Scientist-v3 声明 Apache-2.0。ResearchPilot 参考了可评估实验、基线比较和独立复核的流程方向，没有复制或打包它的源代码。
-- Dr. Claw 声明 GPL-3.0-only 与 AGPL-3.0-only 的组合许可。ResearchPilot 只参考可见研究计划和人工介入的交互思路，没有复制其代码或资源。
-- JiuwenSwarm 以 `workswarm` 名称发布。ResearchPilot 使用的是官方 `openjiuwen==0.1.19` Swarmflow 库，不声称内置或启动独立 JiuwenSwarm/WorkSwarm 桌面程序、IM 连接器或整套渠道服务。
+| Component | Use | Upstream license |
+| --- | --- | --- |
+| openjiuwen 0.1.19 | Official Swarmflow workers/model runtime | Apache-2.0 |
+| FastAPI, Starlette, Uvicorn | HTTP API | MIT / BSD-3-Clause |
+| Pydantic | Typed API/data validation | MIT |
+| HTTPX, arxiv | Public literature retrieval and HTTP | BSD-3-Clause / MIT |
+| PyYAML | Upstream configuration/research plans | MIT |
+| python-dotenv | Private backend configuration | BSD-3-Clause |
+| python-multipart | Upload parsing | Apache-2.0 |
+| NumPy, SciPy, pandas, scikit-learn | Scientific CPU computation | BSD-3-Clause |
+| Matplotlib | Scientific figures | PSF-based |
+| React, React DOM | Workbench | MIT |
+| lucide-react | Icons | ISC |
+| react-markdown, remark-gfm | Source/process document views | MIT |
+| TypeScript, Vite, React Vite plugin | Frontend build | Apache-2.0 / MIT |
+| pytest, pytest-asyncio, Ruff | Development validation | MIT / MIT / MIT |
+| python-pptx, Pillow, Playwright | Presentation and artifact/browser validation | MIT / HPND / Apache-2.0 |
 
-ResearchPilot 使用 `openjiuwen==0.1.19`。该版本发布为 Apache-2.0；发行版再分发时应保留相应 LICENSE 和 NOTICE 文件，并核对确切安装发行包的许可元数据。
+Exact versions and transitive dependencies are in `uv.lock`,
+`frontend/package-lock.json` and `deploy/containers/requirements.lock`. The execution
+image also distributes Debian/TeX Live, fonts and Poppler under their respective
+licenses; preserve package notices. This table is not a complete transitive
+software bill of materials.
+
+ResearchPilot uses the Apache-2.0 `openjiuwen==0.1.19` library underlying
+JiuwenSwarm/WorkSwarm, not the independent WorkSwarm desktop application or IM
+connectors. Retain the installed openJiuwen distribution's LICENSE and NOTICE.
+Dr. Claw's GPL/AGPL implementation is not incorporated. AI-Scientist-v3's
+Apache-2.0 implementation is not incorporated.

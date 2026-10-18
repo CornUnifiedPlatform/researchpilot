@@ -7,8 +7,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from dotenv import dotenv_values
 
-DEFAULT_MODEL = "gpt-6-astra"
-FALLBACK_MODELS = ("gpt-5.6-sol",)
+DEFAULT_MODEL = "gpt-5.6-terra"
+FALLBACK_MODELS = ()
 
 
 def _project_root() -> Path:
@@ -34,11 +34,25 @@ class Settings:
     api_base: str | None = field(default=None, repr=False)
     api_key: str | None = field(default=None, repr=False)
     preferred_model: str = DEFAULT_MODEL
+    reasoning_effort: str = "xhigh"
     fallback_models: tuple[str, ...] = FALLBACK_MODELS
     max_upload_bytes: int = 8 * 1024 * 1024
     max_upload_rows: int = 20_000
     max_upload_columns: int = 128
     max_event_payload_chars: int = 800
+    execution_image: str = "researchpilot-cpu:1"
+    docker_binary: str = "docker"
+    execution_timeout_seconds: int = 1200
+    execution_memory_mb: int = 2048
+    execution_cpus: float = 2.0
+    execution_pids: int = 128
+    execution_output_mb: int = 256
+    execution_max_output_chars: int = 65536
+    max_research_loops: int = 3
+    model_request_timeout_seconds: int = 300
+    model_max_output_tokens: int = 32768
+    model_attempts_per_candidate: int = 3
+    cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
 
     @property
     def provider_configured(self) -> bool:
@@ -66,6 +80,16 @@ class Settings:
             api_base=_clean_api_base(value("OPENAI_API")),
             api_key=value("API_KEY"),
             preferred_model=value("RESEARCHPILOT_MODEL") or DEFAULT_MODEL,
+            reasoning_effort=value("RESEARCHPILOT_REASONING_EFFORT") or "xhigh",
+            execution_image=value("RESEARCHPILOT_EXECUTION_IMAGE") or "researchpilot-cpu:1",
+            cors_origins=tuple(
+                item.strip()
+                for item in (
+                    value("RESEARCHPILOT_CORS_ORIGINS")
+                    or "http://localhost:5173,http://127.0.0.1:5173"
+                ).split(",")
+                if item.strip()
+            ),
         )
 
 

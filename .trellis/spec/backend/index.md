@@ -14,6 +14,8 @@ the older generic layer guides remain bootstrap scaffolding.
 
 Read [Research contracts](./research-contracts.md), the shared cross-layer guide,
 and `backend/researchpilot/tools/README.md` when changing scientific tools.
+For the approved 23-stage redesign also read [Versioned workflow contracts](./workflow-v2.md),
+which supersede the legacy stage/checkpoint/publication restrictions.
 
 ## Quality Check
 
@@ -27,6 +29,7 @@ Changes crossing the API also require the frontend build and a real flow check.
 | Guide | Description | Status |
 |-------|-------------|--------|
 | [Research Contracts](./research-contracts.md) | Executable API, state, evidence and runtime rules | Implemented |
+| [Service Deployment](./service-deployment.md) | Persistent frontend/API services, ports and independent restarts | Implemented |
 | [Directory Structure](./directory-structure.md) | Module organization and file layout | To fill |
 | [Database Guidelines](./database-guidelines.md) | ORM patterns, queries, migrations | To fill |
 | [Error Handling](./error-handling.md) | Error types, handling strategies | To fill |

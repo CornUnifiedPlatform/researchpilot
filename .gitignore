@@ -24,7 +24,7 @@ dist/
 build/
 
 # Live research data, uploaded datasets, and local process state.
-data/
+/data/
 logs/
 *.log
 *.pid

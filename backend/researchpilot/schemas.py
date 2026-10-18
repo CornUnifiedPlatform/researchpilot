@@ -54,20 +54,25 @@ TERMINAL_STATUSES = {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
 class BudgetInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_calls: int = Field(default=24, ge=4, le=256)
-    max_tokens: int = Field(default=80_000, ge=1_000, le=500_000)
-    cpu_seconds: int = Field(default=1_200, ge=30, le=7_200)
+    max_calls: int = Field(default=128, ge=4, le=1_024)
+    max_tokens: int = Field(default=800_000, ge=1_000, le=10_000_000)
+    cpu_seconds: int = Field(default=3_600, ge=30, le=28_800)
 
 
 class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     topic: str = Field(min_length=8, max_length=600)
-    dataset: str = "wine"
-    mode: Literal["auto", "guided"] = "auto"
+    dataset: str = "auto"
+    mode: Literal["auto", "manual", "guided"] = "auto"
     language: Literal["en", "zh"] = "en"
     model: str | None = Field(default=None, min_length=2, max_length=120)
     budgets: BudgetInput = Field(default_factory=BudgetInput)
+
+    @field_validator("mode")
+    @classmethod
+    def normalize_mode(cls, value: str) -> str:
+        return "manual" if value == "guided" else value
 
     @field_validator("topic")
     @classmethod
@@ -80,11 +85,11 @@ class RunCreate(BaseModel):
     @field_validator("dataset")
     @classmethod
     def validate_dataset(cls, value: str) -> str:
-        if value in {"wine", "digits"}:
+        if value in {"auto", "wine", "digits"}:
             return value
         if value.startswith("upload:") and value[7:].isalnum():
             return value
-        raise ValueError("dataset must be wine, digits, or upload:<dataset_id>")
+        raise ValueError("dataset must be auto, wine, digits, or upload:<dataset_id>")
 
 
 class RunCommand(BaseModel):
@@ -96,14 +101,14 @@ class RunCommand(BaseModel):
 class TokenBudgetIncrease(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_tokens: int = Field(ge=1_000, le=500_000)
+    max_tokens: int = Field(ge=1_000, le=10_000_000)
 
 
 class InterventionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     instruction: str = Field(min_length=1, max_length=2_000)
-    restart_from: Literal["literature", "plan", "writing"] = "plan"
+    restart_from: str = "experiment_design"
 
     @field_validator("instruction")
     @classmethod
@@ -120,11 +125,63 @@ class RunError(BaseModel):
     recoverable: bool
 
 
+class StageCheck(BaseModel):
+    name: str
+    status: Literal["passed", "failed", "pending"]
+    detail: str = ""
+
+
+class StageReport(BaseModel):
+    id: str
+    stage: str
+    execution_id: str
+    revision_id: int
+    summary: str
+    findings: list[str] = Field(default_factory=list)
+    changes_from_previous: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    checks: list[StageCheck] = Field(default_factory=list)
+    artifact_ids: list[str] = Field(default_factory=list)
+    next_stage: str | None = None
+    created_at: datetime
+
+
+class StageApproval(BaseModel):
+    id: str
+    stage: str
+    execution_id: str
+    report_id: str
+    revision_id: int
+    candidate_id: str | None = None
+    status: Literal["pending", "approved", "changes_requested", "superseded", "cancelled"]
+    created_at: datetime
+    resolved_at: datetime | None = None
+
+
+class StageDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approval_id: str = Field(min_length=1, max_length=128)
+    expected_revision: int = Field(ge=1)
+    execution_id: str = Field(min_length=1, max_length=128)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    instruction: str | None = Field(default=None, max_length=10_000)
+
+
 class StageSnapshot(BaseModel):
     key: str
     title: str
     status: StageStatus = StageStatus.PENDING
     detail: str | None = None
+    phase: str | None = None
+    order: int | None = None
+    execution_id: str | None = None
+    result_revision: int | None = None
+    report: StageReport | None = None
+    approval_status: Literal[
+        "not_required", "pending", "approved", "changes_requested", "superseded", "cancelled"
+    ] = "not_required"
+    allowed_actions: list[str] = Field(default_factory=list)
+    feedback_restart: str | None = None
 
 
 class Event(BaseModel):
@@ -151,6 +208,27 @@ class Artifact(BaseModel):
     state: Literal["valid", "stale", "failed"]
     created_at: datetime
     download_url: str
+    logical_role: str | None = None
+    visibility: Literal["deliverable", "process"] = "process"
+    execution_id: str | None = None
+    media_type: str | None = None
+    preview_url: str | None = None
+
+
+class DeliverableGroup(BaseModel):
+    key: Literal["paper", "code", "data_and_figures"]
+    title: str
+    artifacts: list[Artifact] = Field(default_factory=list)
+
+
+class DeliverablesSnapshot(BaseModel):
+    status: Literal["unavailable", "draft", "blocked", "ready"] = "unavailable"
+    candidate_id: str | None = None
+    primary_pdf: Artifact | None = None
+    groups: list[DeliverableGroup] = Field(default_factory=list)
+    checks: list[StageCheck] = Field(default_factory=list)
+    unresolved_issues: list[str] = Field(default_factory=list)
+    history_url: str = ""
 
 
 class Source(BaseModel):
@@ -184,7 +262,13 @@ class RunSnapshot(BaseModel):
     status: RunStatus
     current_stage: str | None
     active_revision: int
-    mode: Literal["auto", "guided"]
+    mode: Literal["auto", "manual", "guided"]
+    workflow_version: str = "legacy-8-v1"
+    state_version: int = 0
+    parent_run_id: str | None = None
+    pending_approval: StageApproval | None = None
+    available_actions: list[str] = Field(default_factory=list)
+    deliverables: DeliverablesSnapshot = Field(default_factory=DeliverablesSnapshot)
     language: Literal["en", "zh"]
     dataset: str
     requested_model: str
@@ -208,6 +292,26 @@ class RunSnapshot(BaseModel):
     artifacts: list[Artifact] = Field(default_factory=list)
     interventions: list[Intervention] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+
+
+class StageExecutionSummary(BaseModel):
+    id: str
+    stage: str
+    revision_id: int
+    status: str
+    created_at: datetime
+    finished_at: datetime | None = None
+    report: StageReport | None = None
+
+
+class StageHistory(BaseModel):
+    executions: list[StageExecutionSummary] = Field(default_factory=list)
+
+
+class CommandResult(BaseModel):
+    command_id: str
+    replayed: bool
+    run: RunSnapshot
 
 
 class RunList(BaseModel):

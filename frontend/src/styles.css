@@ -715,3 +715,73 @@ button:disabled { cursor: not-allowed; opacity: 0.54; }
   .experiment-fact { padding: 7px 0; }
   .experiment-records-link { align-items: flex-start; flex-direction: column; gap: 7px; }
 }
+
+/* Versioned workflow reports and PDF delivery. State is supplied by the API. */
+.budget-summary, .dataset-help { color: #697b6f; font-size: 12px; line-height: 1.7; margin: 12px 0; }
+.workflow-overview { align-items: start; }
+.workflow-phase + .workflow-phase { margin-top: 14px; }
+.workflow-phase h3 { margin: 9px 6px 6px; color: #77887b; font-size: 12px; font-weight: 600; }
+.workflow-phase .stage-node { font-size: 10px; font-variant-numeric: tabular-nums; }
+.workflow-phase .stage-row { width: 100%; min-height: 58px; }
+.workflow-phase .stage-row-copy small { white-space: normal; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.stage-report { color: #4c5d52; font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.stage-report section { margin: 18px 0; }
+.stage-report h3 { font-size: 13px; margin: 0 0 8px; color: #3c5445; }
+.stage-report h3 small { margin-left: 5px; font-weight: 400; color: #839186; }
+.stage-report p, .stage-report li { white-space: pre-wrap; }
+.stage-report ul { padding-left: 21px; }
+.report-summary { margin: 15px 0; }
+.report-limitations { border-left: 3px solid #c4a768; padding: 8px 14px; background: #f8f4e9; }
+.report-limitations ul { margin-bottom: 0; }
+.report-muted, .report-meta { color: #78877b; font-size: 12px; }
+.report-output-list { display: grid; gap: 8px; }
+.report-output-list a { min-width: 0; padding: 10px 12px; display: flex; align-items: center; gap: 10px; border: 1px solid #dfe5db; border-radius: 5px; color: #3e6753; font-size: 13px; background: #fbfcf8; }
+.report-output-list a:hover { border-color: #6d947c; }
+.report-output-list a span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
+.report-output-list a svg { flex-shrink: 0; }
+.check-list { padding: 0 !important; list-style: none; display: grid; gap: 8px; font-size: 12px; }
+.check-list li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; border-bottom: 1px solid #e7e8e0; }
+.check-list li > svg { margin-top: 3px; flex-shrink: 0; }
+.check-list li > div { min-width: 0; flex: 1; }
+.check-list strong, .check-list span { display: block; }
+.check-list strong { font-weight: 600; }
+.check-list small { flex-shrink: 0; }
+.check-passed { color: #47735b; }.check-failed { color: #a35042; }.check-pending { color: #827448; }
+.approval-panel { border: 1px solid #d8c99e; border-radius: 7px; padding: 22px 25px; background: #fcfaf1; margin: 15px 0 24px; }
+.approval-heading { display: flex; align-items: center; gap: 13px; color: #7b6b42; }
+.approval-heading h2 { margin: 5px 0 0; font-size: 19px; color: #535b42; }
+.approval-panel .stage-report { max-height: 550px; overflow: auto; padding-right: 8px; }
+.approval-decisions { border-top: 1px solid #e5dcc2; padding-top: 13px; font-size: 13px; color: #6e6d54; }
+.approval-decisions p, .approval-note, .decision-retry p { line-height: 1.75; font-size: 13px; }
+.approval-decisions label { display: block; font-weight: 600; margin: 14px 0 8px; }
+.approval-decisions textarea { display: block; width: 100%; min-height: 96px; padding: 12px; border: 1px solid #d9d7c2; border-radius: 5px; background: #fffefa; font: inherit; line-height: 1.7; resize: vertical; }
+.approval-buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 13px; }
+.decision-retry { padding: 10px 0; color: #7a6440; }
+.legacy-notice { display: flex; gap: 16px; align-items: center; padding: 16px 18px; margin-bottom: 20px; background: #f1f1e9; border: 1px solid #dddfd4; border-radius: 5px; color: #5f6e62; font-size: 13px; }
+.legacy-notice > div { flex: 1; min-width: 0; }
+.legacy-notice p { margin-bottom: 0; font-size: 12px; line-height: 1.7; }
+.publication-state { padding: 12px 16px; margin: 10px 0 18px; border-radius: 5px; background: #f0f2eb; color: #6a7868; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.publication-state p { margin: 5px 0 0; }
+.publication-ready { color: #3d7053; background: #eaf2e8; }.publication-draft { background: #faf4e5; color: #817043; }.publication-blocked { background: #f8eee7; color: #995b47; }
+.pdf-viewer { border: 1px solid #dde1d6; background: #eee; border-radius: 5px; overflow: hidden; }
+.pdf-toolbar { padding: 13px 16px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; background: #fafbf6; font-size: 13px; color: #566b5b; }
+.pdf-toolbar span, .pdf-toolbar a { display: flex; align-items: center; gap: 8px; }
+.pdf-viewer iframe { display: block; width: 100%; height: 78vh; min-height: 500px; border: 0; }
+.pdf-fallback { margin: 0; padding: 12px 16px; background: #fafbf6; color: #7c8a7e; font-size: 12px; }
+.paper-sources, .publication-checks, .legacy-manuscript { margin-top: 18px; font-size: 13px; color: #5c705e; }
+.paper-sources summary, .publication-checks summary, .legacy-manuscript summary { cursor: pointer; padding: 10px 0; }
+.primary-paper-card { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 22px; border: 1px solid #cbd9c8; border-radius: 6px; background: #f3f7ef; color: #4a7559; margin: 16px 0; }
+.primary-paper-card > div { flex: 1; min-width: 120px; }.primary-paper-card h3 { margin: 0; font-size: 18px; }.primary-paper-card p { margin: 6px 0 0; font-size: 12px; }
+.deliverable-groups { display: grid; gap: 12px; margin: 18px 0; }.deliverable-group { border: 1px solid #dfe4d8; border-radius: 5px; padding: 15px; color: #54705b; }.deliverable-group summary { cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: 14px; }.deliverable-group summary span { flex: 1; }.deliverable-group summary small { font-size: 12px; color: #7b8a7e; }.deliverable-group[open] summary { margin-bottom: 15px; }
+.history-link { margin-top: 16px; }.history-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 13px; color: #71806f; margin-bottom: 16px; }.history-filter select { padding: 7px 10px; background: #fff; border: 1px solid #d8ddcf; border-radius: 4px; max-width: 100%; }
+.experiment-report { border: 1px solid #dfe4d8; border-radius: 5px; padding: 18px; margin: 14px 0; }.experiment-report summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #4b6654; font-size: 15px; }
+@media (max-width: 1120px) { .workflow-overview { grid-template-columns: minmax(220px, .85fr) minmax(0, 1.15fr); } }
+@media (max-width: 850px) { .workflow-overview { grid-template-columns: 1fr; }.workflow-phase .stage-list { display: flex; }.legacy-notice { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 560px) { .approval-panel { padding: 16px; }.approval-buttons { flex-direction: column-reverse; }.approval-buttons button { width: 100%; justify-content: center; }.primary-paper-card { padding: 16px; }.pdf-viewer iframe { height: 65vh; min-height: 380px; }.pdf-toolbar { padding: 10px; }.stage-detail-panel { padding: 17px 14px 0; }.content-heading { align-items: flex-start; gap: 14px; }.content-heading > .export-control { align-self: flex-end; }.run-actions { flex-wrap: wrap; }.artifact-main > span { white-space: normal; flex-wrap: wrap; }.stage-detail-footer { flex-wrap: wrap; gap: 9px; }.stage-report { font-size: 13px; } }
+.workflow-phase { border-top: 1px solid #e3e6dc; }
+.workflow-phase summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; }
+.workflow-phase summary::after { content: "+"; color: #83917d; font-size: 15px; }
+.workflow-phase[open] summary::after { content: "−"; }
+.workflow-phase summary h3 { flex: 1; margin: 0 6px; }
+.workflow-phase summary > span { color: #8b9786; font-size: 11px; }
+.workflow-phase + .workflow-phase { margin-top: 4px; }

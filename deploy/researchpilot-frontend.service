@@ -1,0 +1,20 @@
+[Unit]
+Description=ResearchPilot frontend
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/root/program/huaweicompetition/1300000328/frontend
+ExecStart=/usr/bin/node /root/program/huaweicompetition/1300000328/frontend/node_modules/.bin/vite --host 127.0.0.1 --port 5173 --strictPort
+Environment=RESEARCHPILOT_API_ORIGIN=http://127.0.0.1:8765
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

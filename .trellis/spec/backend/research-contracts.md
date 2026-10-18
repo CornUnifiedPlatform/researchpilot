@@ -1,5 +1,10 @@
 # ResearchPilot runtime and evidence contracts
 
+For new `autoresearchclaw-23-v1` runs, [workflow-v2.md](./workflow-v2.md) supersedes
+the legacy eight-stage, fixed-classification, guided-at-plan and optional-PDF
+rules below. Other evidence/security/framework invariants still apply. Preserve
+existing records as versioned legacy history rather than silently upgrading them.
+
 ## 1. Scope / trigger
 
 Read this before changing run orchestration, persistence, scientific tools or API

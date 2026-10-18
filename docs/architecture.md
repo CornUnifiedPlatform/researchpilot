@@ -1,48 +1,100 @@
-# 架构说明
+# Architecture
 
-## 组件与数据流
+ResearchPilot separates a replaceable React client from a durable research API.
+The backend runs the pinned AutoResearchClaw scientific stages through the actual
+openJiuwen 0.1.19 Swarmflow model runtime.
 
-```text
-React 工作台
-  ├─ REST / SSE ─> FastAPI ─> ResearchService ─> SQLite + 本机产物目录
-  │                                  └─> Swarmflow / openJiuwen 0.1.19
-  │                                         ├─ 文献检索工具
-  │                                         ├─ allowlist CPU 实验工具
-  │                                         ├─ 结果分析和绘图
-  │                                         └─ 论文、引用和证据检查
-  └─ 安全 artifact ID 下载 <───────────────┘
+```mermaid
+flowchart TD
+  UI[React or API-only client] -->|REST and SSE| API[FastAPI / ResearchService]
+  API --> DB[(SQLite state, approvals, events)]
+  API --> CORE[One trusted core process per stage attempt]
+  CORE -->|Private framed IPC| PORTS[Parent-owned model and execution ports]
+  PORTS --> SWARM[Official openJiuwen Swarmflow workers]
+  PORTS --> CPU[Restricted CPU / LaTeX container]
+  PORTS --> PUB[Publication preparation and read-only verification]
+  PUB --> FILES[Immutable PDF and clean reproduction package]
+  FILES --> API
 ```
 
-浏览器只保存视图状态。SQLite 是运行、修订、事件、介入和产物元数据的持久来源；每个运行的文件存放在数据目录下独立的运行子目录中。快照、事件流和文件清单通过同一个 API 契约暴露给 UI 与命令行演示脚本。
+## Ownership and stages
 
-## 研究执行
+SQLite is the only scheduler/state authority. The core has no provider credentials,
+SQLite writer or independent workflow scheduler. Each stage attempt receives the
+selected current dependencies and effective feedback in a private workspace. A
+bounded, length-framed private pipe carries model, generated execution and
+publication requests to the parent. The adapter checks file identity and hashes
+when materializing dependencies; obsolete attempts remain attributable history.
 
-`openjiuwen==0.1.19` 提供公开发布的 Swarmflow 工作流运行时、worker/model 配置和进度观察接口。ResearchPilot 在服务端创建模型 worker，注册有边界的科研工具，并用 Swarmflow 组织研究角色。官方 observer 事件被 ResearchPilot 转成带运行、修订和阶段信息的应用事件。JiuwenSwarm 以 `workswarm` 包名发布，并依赖这条运行时；ResearchPilot 使用的是底层 Swarmflow，不是独立 WorkSwarm 桌面端、IM 连接器或完整产品包。
+The 23 upstream stages are grouped as scope (2), literature (4), hypotheses (2),
+experiment design (3), experiment execution (2), analysis (2), writing (4), and
+finalization (4). `backend/researchpilot/workflow.py` owns their public order and
+`GET /api/workflow` supplies it to clients. The stages include real retrieval,
+screening, knowledge extraction, hypothesis generation, generated experiments,
+refinement, research decisions, section writing, peer review and revision.
 
-模型优先使用 `gpt-6-astra`。仅在提供方明确返回模型不可用或请求失败时，服务端尝试经过预验证的 `gpt-5.6-sol` 回退，并记录尝试和实际模型。错误状态不代表回退成功，API 配置和模型名由后端控制；公开配置接口不返回地址中的凭证或密钥。
+All model requests use the official Swarmflow worker/model path. Role calls preserve
+full upstream messages and raw code/manuscript responses through the framework's
+input transformation extension. Provider request/response callbacks feed a durable
+request ledger, including retries and actual model provenance. Reservations bound
+requests; recorded token usage comes from provider response metadata. Configured
+fallbacks are visible and do not relax scientific checks.
 
-## 运行边界和科学证据
+## Manual decisions and revisions
 
-当前实验工具使用内置 wine/digits 数据或受限用户 CSV，接受类型化实验计划，只运行 allowlist 中的模型与预处理方法。CSV 先做结构和范围检查，再执行。所有实验在本机 CPU 上运行，无需下载训练数据或分配 GPU。
+Automatic mode schedules the next stage after validation. Manual mode atomically
+persists a report and exact-result approval token, then releases the worker. Waiting
+is durable state, not an in-memory conversation. The approval binds run revision,
+stage execution, report and, at finalization, publication candidate.
 
-预处理仅在训练子集拟合，比较使用可追溯的数据划分和随机种子。结果保留逐条件测量、摘要、实验计划和可重跑代码。合成缺失值会标注为模拟条件。固定测试划分重复比较时按描述性结果解释，不根据同一保留集反复选择后再隐去这种使用。实验失败、预算超限或部分条件失败会沿状态和产物显式呈现。
+Approve/revise commands require an idempotency key. Changed or superseded tokens
+conflict. A revision invalidates the affected stage, downstream work and current
+publication; unaffected upstream artifacts can remain inputs. Late results cannot
+commit over a newer revision or cancellation. Resume, page reconnection and service
+restart never consume an approval. The final decision and verified publication
+promotion are one transaction with completed status and ordered events.
 
-文献工具查询公开书目服务，规范化 DOI、标题、作者、年份、URL 和可用摘要。`metadata_verified` 表示书目身份信息有可解析的外部标识，不表示论文全文已阅读或其内容支持了某条具体论断。论文引用使用源 ID；实验数值从保存的测量结果产生。人工或自动审查不能创造新的测量值、引用或显著性结论。
+## Generated execution and evidence
 
-## 人工介入、持久化和恢复
+Generated Python and document compilation use the parent-owned Docker service.
+Containers have no network, credentials, capabilities or writable host project;
+input/root filesystems are read-only, work storage is bounded, and CPU, memory,
+process count, wall time and output sizes are limited. Owned containers are stopped
+on cancellation. There is no unisolated fallback. The image recipe and pinned
+scientific dependencies live in `deploy/containers/`.
 
-ResearchService 负责状态转换：queued、running、waiting_for_user、pausing、paused、completed、failed 和 cancelled。人类答复沿后端的人机消息 correlation ID 返回给等待中的 Swarmflow worker。服务端记录介入指令与修订号；改变计划或数据时将依赖它的后续阶段与旧产物标为 stale，再从指定边界重新运行。
+Experiments use CPU and may use generated synthetic data or selected local inputs.
+The original fixed Wine/Digits classification tool remains available as a bounded
+tool; it no longer defines every research question. Raw measurements, executable
+project, resource/image identity and selected data are retained for reproduction.
+Source identity and inspected abstract/full-text scope are separate from claim
+support. Unsupported claims, fabricated sources and missing measurements cannot
+be repaired by merely approving a stage.
 
-SQLite 事件由服务端按运行递增分配序号。SSE 客户端可按 `after` 序号重放；断开连接不改变运行真相。运行中服务进程重启时，将未结束尝试标为可恢复的中断状态；系统不把它改成成功。产物下载只接受 API 的 artifact ID，并且服务器会将存储相对路径限定在该 run 目录中。
+## Publication and artifact access
 
-## 密钥和数据处理
+Stage 22 prepares a new immutable candidate: manuscript, bibliography, figures,
+PDF, code and data. Publication validates citation resolution, source/evidence
+contracts, review issues, document compilation and layout. Stage 23 verifies the
+exact candidate read-only. Repairs return to the affected stage and require fresh
+compilation, checks and manual approvals where applicable.
 
-后端从项目根目录 `.env` 或环境变量读取 `OPENAI_API`、`API_KEY` 和可选覆盖项。密钥只进入后端模型客户端；前端和 run bundle 不接触它们。诊断信息对常见凭据字段与 token 形式做脱敏；交付核验脚本还会扫描已知本机密钥和产物中的凭据模式，并且不会打印匹配值。
+One backend publication projection drives snapshot, PDF preview, final-file list
+and export. Process/debug files and prior revisions live in history. Clients use
+registered artifact URLs and never infer filesystem paths. Final ZIP contents are
+`paper.pdf`, `paper-source/`, `code/`, `data/`, `figures/`, `README.md` and
+`manifest.json`. A missing or altered required file blocks export.
 
-用户上传的 CSV 在本机数据目录保存，不会自动传给文献检索工具。模型调用发送当前阶段需要的 topic、检索证据、研究计划、逐次实验指标、复现配置及固定执行器的代码摘录；写作和评审会接收完整测量证据。原始上传 CSV 不作为模型输入直接发送。不要在研究文本中放入密码、身份信息或其他不应传给模型服务的材料。当前版本不提供 OS 级沙箱；安全边界依赖于固定实验实现不执行生成代码。它不是任意 Python 代码的隔离环境。
+## Compatibility and configuration
 
-## 产品参考与组件归属
+Additive migrations mark existing runs `legacy-8-v1` without inventing results for
+new stages. Historical papers/archives remain readable. Further research requires
+an explicit linked clone with all 23 stages pending. Preserve a consistent SQLite
+backup before rollout; run validation against separate data before restarting the
+live service.
 
-产品流程参考 AutoResearchClaw 的阶段产物和证据打包思路、AI-Scientist-v3 的可评估实验和对照流程，以及 Dr. Claw 的可见研究过程和介入方式。以上为设计参考，不表示复制或链接其代码。Dr. Claw 的仓库包含 GPL/AGPL 许可组合，因此本项目没有复用其界面或实现。
-
-实际框架集成是 Apache-2.0 的 `openjiuwen==0.1.19` Swarmflow。项目直接依赖的其他软件和上游归属见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
+Only `Settings` reads `.env`/environment credentials. The browser receives public
+readiness/configuration, not secrets. One `VITE_API_ORIGIN` handles REST, SSE and
+artifact requests when the frontend is hosted separately; backend CORS origins are
+explicit. See [API contract](api.md), [deployment](../deploy/README.md) and
+[third-party notices](../THIRD_PARTY_NOTICES.md).

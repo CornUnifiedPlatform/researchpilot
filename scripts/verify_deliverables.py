@@ -228,7 +228,7 @@ def _secret_findings(data: bytes, secrets: list[str]) -> bool:
     )
 
 
-def verify(run_dir: Path) -> tuple[list[str], list[str], dict[str, Any]]:
+def _verify_legacy(run_dir: Path) -> tuple[list[str], list[str], dict[str, Any]]:
     errors: list[str] = []
     warnings: list[str] = []
     summary: dict[str, Any] = {}
@@ -529,10 +529,10 @@ def verify(run_dir: Path) -> tuple[list[str], list[str], dict[str, Any]]:
             summary["pdf"] = "valid"
         else:
             summary["pdf"] = "not included"
-            warnings.append("No manuscript PDF was exported; check the manuscript compiler status.")
+            errors.append("No manuscript PDF was exported; check the manuscript compiler status.")
     else:
         summary["pdf"] = "not included"
-        warnings.append(
+        errors.append(
             "No PDF was exported; check the manuscript verification record for the compiler status."
         )
 
@@ -546,11 +546,771 @@ def verify(run_dir: Path) -> tuple[list[str], list[str], dict[str, Any]]:
     return errors, warnings, summary
 
 
+# The versioned exporter is checked independently of the production publication gates.
+# This client reads bytes from the downloaded ZIP; it never imports PublicationService.
+NEW_WORKFLOW = "autoresearchclaw-23-v1"
+_MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+_ALLOWED_TOP = {
+    "paper.pdf",
+    "paper-source",
+    "code",
+    "data",
+    "figures",
+    "README.md",
+    "manifest.json",
+}
+_NONDELIVERABLE_PARTS = {
+    "history",
+    "process",
+    "diagnostics",
+    "logs",
+    "prompts",
+    "__pycache__",
+    ".git",
+    ".env",
+    ".venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    "node_modules",
+    ".DS_Store",
+}
+_SECTION_NAMES = {
+    "abstract": ("abstract", "摘要"),
+    "introduction": ("introduction", "引言", "绪论"),
+    "related work": ("related work", "background", "相关工作", "文献综述", "研究背景"),
+    "methods": ("method", "methodology", "方法", "研究方法"),
+    "results": ("results", "结果", "实验结果"),
+    "discussion": ("discussion", "讨论"),
+    "limitations": ("limitations", "局限", "局限性"),
+    "conclusion": ("conclusion", "结论"),
+}
+
+
+def _safe_archive_path(value: Any) -> bool:
+    if not isinstance(value, str) or not value or "\\" in value or "\x00" in value:
+        return False
+    path = PurePosixPath(value)
+    return (
+        not path.is_absolute()
+        and not re.match(r"^[A-Za-z]:", value)
+        and all(part not in {"", ".", ".."} for part in value.split("/"))
+        and path.as_posix() == value
+    )
+
+
+def _read_archive(path: Path, errors: list[str]) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    try:
+        with zipfile.ZipFile(path) as archive:
+            infos = archive.infolist()
+            if len(infos) > 10_000 or sum(item.file_size for item in infos) > _MAX_ARCHIVE_BYTES:
+                errors.append("bundle.zip exceeds the bounded verification size")
+                return files
+            for info in infos:
+                if not _safe_archive_path(
+                    info.filename.rstrip("/") if info.is_dir() else info.filename
+                ):
+                    errors.append(f"bundle contains an unsafe path: {info.filename!r}")
+                    continue
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                    errors.append(f"bundle contains a symbolic link: {info.filename}")
+                    continue
+                if info.is_dir():
+                    continue
+                if info.filename in files:
+                    errors.append(f"bundle contains a duplicate path: {info.filename}")
+                    continue
+                files[info.filename] = archive.read(info)
+    except (OSError, RuntimeError, zipfile.BadZipFile) as error:
+        errors.append(f"bundle.zip is missing or invalid ({type(error).__name__})")
+    return files
+
+
+def _pdf_text(data: bytes, errors: list[str]) -> tuple[str, int]:
+    """Parse the actual PDF with Poppler; signature checks alone are insufficient."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not _valid_pdf(data):
+        errors.append("paper.pdf is not a complete PDF")
+        return "", 0
+    if not shutil.which("pdfinfo") or not shutil.which("pdftotext"):
+        errors.append("PDF inspection requires pdfinfo and pdftotext (poppler-utils)")
+        return "", 0
+    with tempfile.TemporaryDirectory(prefix="researchpilot-pdf-check-") as directory:
+        path = Path(directory) / "paper.pdf"
+        path.write_bytes(data)
+        try:
+            info = subprocess.run(["pdfinfo", str(path)], capture_output=True, timeout=30)
+            extracted = subprocess.run(
+                ["pdftotext", "-enc", "UTF-8", "-layout", str(path), "-"],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            errors.append(f"paper.pdf could not be inspected ({type(error).__name__})")
+            return "", 0
+    pages = re.search(rb"(?m)^Pages:\s*(\d+)", info.stdout)
+    if info.returncode or extracted.returncode or not pages:
+        errors.append("paper.pdf failed structural/text extraction checks")
+        return "", 0
+    if re.search(rb"(?m)^Encrypted:\s*yes", info.stdout):
+        errors.append("paper.pdf is encrypted")
+    text = extracted.stdout.decode("utf-8", errors="replace")
+    if len(re.sub(r"\s", "", text)) < 100:
+        errors.append("paper.pdf has no substantive selectable text")
+    if "\ufffd" in text or "\u25a1" in text:
+        errors.append("paper.pdf contains replacement or missing-glyph characters")
+    if re.search(r"\[\s*\?\s*\]|\?\?|\[@[^\]]+\]|\\cite\w*\{", text):
+        errors.append("paper.pdf contains unresolved citation or reference markers")
+    return text, int(pages[1])
+
+
+def _prose(markdown: str) -> str:
+    """Exclude references, appendices, code, tables and display mathematics from counts."""
+    markdown = re.split(
+        r"(?im)^#{1,6}\s*(?:\d+[.\s]+)?(?:references|bibliography|appendi\w*|"
+        r"supplement\w*|参考文献|附录|补充材料)(?:\s|$)",
+        markdown,
+        maxsplit=1,
+    )[0]
+    markdown = re.sub(r"(?ms)^\s*```.*?^\s*```\s*$", "", markdown)
+    markdown = re.sub(r"(?s)\$\$.*?\$\$|\\\[.*?\\\]", "", markdown)
+    markdown = re.sub(r"(?m)^\s*\|.*$|^#{1,6}\s+.*$", "", markdown)
+    markdown = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", markdown)
+    markdown = re.sub(r"\[@[^\]]+\]|\\cite\w*\{[^}]+\}", "", markdown)
+    return markdown
+
+
+def _normalized_text(value: str) -> str:
+    import unicodedata
+
+    return "".join(
+        character
+        for character in unicodedata.normalize("NFKC", value).casefold()
+        if character.isalnum()
+    )
+
+
+def _normalized_quote(value: str) -> str:
+    """Ignore extraction whitespace, retaining operators and super/subscript meaning.
+
+    NFC retains mathematical compatibility characters that NFKC would collapse:
+    x² and x₂ must not become indistinguishable from x2 in a claimed quotation.
+    """
+    import unicodedata
+
+    return "".join(
+        character
+        for character in unicodedata.normalize("NFC", value).casefold()
+        if not character.isspace()
+    )
+
+
+def _check_paper_content(
+    markdown: str,
+    pdf_text: str,
+    manifest: dict[str, Any],
+    errors: list[str],
+    summary: dict[str, Any],
+    *,
+    full_paper: bool,
+    tex_text: str = "",
+) -> None:
+    headings = [match.casefold() for match in re.findall(r"(?m)^#{1,6}\s+(.+)$", markdown)]
+    for section, names in _SECTION_NAMES.items():
+        if not any(any(name in heading for name in names) for heading in headings):
+            errors.append(f"manuscript is missing section: {section}")
+        if pdf_text and not any(name in pdf_text.casefold() for name in names):
+            errors.append(f"paper.pdf is missing section text: {section}")
+    prose = _prose(markdown)
+    paragraphs = [
+        paragraph.strip()
+        for paragraph in re.split(r"\n\s*\n", prose)
+        if len(_normalized_text(paragraph))
+        >= (40 if re.search(r"[\u3400-\u9fff]", paragraph) else 80)
+    ]
+    normalized = [_normalized_text(paragraph) for paragraph in paragraphs]
+    if len(normalized) != len(set(normalized)):
+        errors.append("manuscript repeats substantial prose paragraphs (padding)")
+    summary["body_words"] = len(re.findall(r"\b[A-Za-z][A-Za-z'’-]*\b", prose))
+    summary["body_characters"] = len(re.findall(r"[\u3400-\u9fff]", prose))
+    profile = manifest.get("quality_profile") or manifest.get("quality", {}).get("profile") or {}
+    if not isinstance(profile, dict):
+        errors.append("manifest quality profile must be an object")
+        profile = {}
+    language = profile.get("language", "zh" if summary["body_characters"] > 200 else "en")
+    # Counts are an explicit lower-bound gate, not a proxy for scientific quality.
+    minimum = profile.get("minimum_body_characters" if language == "zh" else "minimum_body_words")
+    if full_paper and minimum is None:
+        minimum = 8_000 if language == "zh" else 4_500
+    if minimum is not None:
+        actual = summary["body_characters" if language == "zh" else "body_words"]
+        if not isinstance(minimum, int) or isinstance(minimum, bool) or minimum < 1:
+            errors.append("declared quality profile has an invalid minimum body length")
+        elif actual < minimum:
+            errors.append(f"manuscript body length {actual} is below declared profile {minimum}")
+    normalized_pdf = _normalized_text(pdf_text)
+    probes = []
+    for paragraph in paragraphs:
+        # Small chunks tolerate inline citation numbers, equations and PDF line wrapping.
+        segments = re.findall(r"[\u3400-\u9fff]{8,}|[A-Za-z][A-Za-z' -]{35,}", paragraph)
+        for segment in segments:
+            normalized_segment = _normalized_text(segment)
+            is_chinese = bool(re.search(r"[\u3400-\u9fff]", normalized_segment))
+            chunk, minimum_probe = (16, 8) if is_chinese else (64, 24)
+            probes.extend(
+                normalized_segment[offset : offset + chunk]
+                for offset in range(0, len(normalized_segment), chunk)
+                if len(normalized_segment[offset : offset + chunk]) >= minimum_probe
+            )
+    if not probes:
+        errors.append("manuscript has too little prose to establish PDF/source correspondence")
+    elif pdf_text:
+        matched = sum(probe in normalized_pdf for probe in probes)
+        summary["pdf_source_text_coverage"] = round(matched / len(probes), 4)
+        if matched / len(probes) < 0.85:
+            errors.append("paper.pdf text does not match the current manuscript source")
+    if tex_text and probes:
+        plain_tex = re.sub(r"\\(?:begin|end)\{[^}]+\}", "", tex_text)
+        plain_tex = re.sub(r"\\[A-Za-z@]+\*?(?:\[[^\]]*\])?", "", plain_tex)
+        normalized_tex = _normalized_text(plain_tex)
+        matched_tex = sum(probe in normalized_tex for probe in probes)
+        if matched_tex / len(probes) < 0.85:
+            errors.append("LaTeX source text does not match the current manuscript")
+    if re.search(r"\b(?:TODO|TBD|PLACEHOLDER|INSERT HERE)\b|待补充|待完善", markdown, re.I):
+        errors.append("manuscript contains unfinished placeholders")
+
+
+def _check_reproduction(
+    files: dict[str, bytes],
+    manifest: dict[str, Any],
+    errors: list[str],
+) -> None:
+    import ast
+
+    reproduction = manifest.get("reproduction")
+    if not isinstance(reproduction, dict):
+        errors.append("manifest has no reproduction instructions")
+        return
+    directory = reproduction.get("directory", "code")
+    entry = reproduction.get("entry_point")
+    requirements = reproduction.get("requirements")
+    for name, value in (
+        ("directory", directory),
+        ("entry_point", entry),
+        ("requirements", requirements),
+    ):
+        if not _safe_archive_path(value):
+            errors.append(f"reproduction {name} is missing or unsafe")
+    if directory != "code":
+        errors.append("reproduction directory must be code")
+    if _safe_archive_path(entry):
+        target = f"{directory}/{entry}"
+        if not files.get(target):
+            errors.append("the actual reproduction entry point is missing or empty")
+        elif target.endswith(".py"):
+            try:
+                ast.parse(files[target].decode("utf-8"))
+            except (UnicodeDecodeError, SyntaxError):
+                errors.append("the reproduction entry point is not valid Python")
+    if _safe_archive_path(requirements) and f"{directory}/{requirements}" not in files:
+        errors.append("reproduction dependency lock/requirements file is missing")
+    command = reproduction.get("command")
+    if (
+        not isinstance(command, list)
+        or len(command) < 2
+        or command[0] not in {"python", "python3"}
+        or command[1] != entry
+        or not all(isinstance(item, str) for item in command)
+    ):
+        errors.append("reproduction command does not invoke the packaged entry point")
+    if not files.get("README.md") or len(files["README.md"].strip()) < 100:
+        errors.append("README.md lacks usable reproduction instructions")
+    if not any(name.startswith("data/") for name in files):
+        errors.append("bundle has no exported data or measurements")
+    if not any(name.startswith("figures/") for name in files):
+        errors.append("bundle has no exported experiment figures")
+
+
+def _check_citation_files(
+    files: dict[str, bytes],
+    markdown: str,
+    pdf_text: str,
+    errors: list[str],
+    summary: dict[str, Any],
+) -> None:
+    tex_files = [
+        value.decode("utf-8", errors="replace")
+        for name, value in files.items()
+        if name.startswith("paper-source/") and name.endswith(".tex")
+    ]
+    bib_files = [
+        value.decode("utf-8", errors="replace")
+        for name, value in files.items()
+        if name.startswith("paper-source/") and name.endswith(".bib")
+    ]
+    if not tex_files:
+        errors.append("bundle has no editable LaTeX manuscript source")
+    if not bib_files:
+        errors.append("bundle has no BibTeX bibliography")
+    tex_keys = set().union(*(_extract_citations(item) for item in tex_files))
+    markdown_keys = _extract_citations(markdown)
+    keys = set().union(*(_bib_keys(item) for item in bib_files))
+    if not tex_keys:
+        errors.append("LaTeX manuscript contains no in-text citations")
+    missing = (tex_keys | markdown_keys) - keys
+    if missing:
+        errors.append("unresolved manuscript citation keys: " + ", ".join(sorted(missing)))
+    if markdown_keys and markdown_keys != tex_keys:
+        errors.append("Markdown and LaTeX manuscript citation keys disagree")
+    registry_path = "paper-source/source-registry.json"
+    registry = _read_json(files.get(registry_path, b""), registry_path, errors)
+    records = registry.get("sources", []) if isinstance(registry, dict) else []
+    if not isinstance(records, list):
+        records = []
+    by_key = {item.get("key"): item for item in records if isinstance(item, dict)}
+    for key in tex_keys:
+        record = by_key.get(key)
+        if not record:
+            errors.append(f"citation {key}: missing source identity and inspected text scope")
+            continue
+        if record.get("verification_status") not in {
+            "verified",
+            "resolved",
+            "metadata_verified",
+            "full_text_verified",
+            "doi_verified",
+        } or record.get("available_text_scope") not in {"abstract", "full_text", "fulltext"}:
+            errors.append(f"citation {key}: unverified identity or no inspected source text")
+        if not record.get("title") or not (record.get("doi") or record.get("url")):
+            errors.append(f"citation {key}: incomplete bibliographic metadata")
+        elif _normalized_text(record["title"]) not in _normalized_text(" ".join(bib_files)):
+            errors.append(f"citation {key}: bibliography differs from source metadata")
+    summary["sources"] = len(tex_keys)
+    if pdf_text and not re.search(r"references|bibliography|参考文献", pdf_text, re.I):
+        errors.append("paper.pdf has no readable references section")
+    if pdf_text and not re.search(
+        r"\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]|\([^)]*\b(?:19|20)\d{2}[a-z]?[^)]*\)",
+        re.split(r"(?im)^\s*(?:references|bibliography|参考文献)\s*$", pdf_text)[0],
+    ):
+        errors.append("paper.pdf contains no readable numbered or author-year citations")
+
+
+def _check_generic_measurements(
+    files: dict[str, bytes],
+    errors: list[str],
+    summary: dict[str, Any],
+) -> None:
+    """Validate generic metrics without imposing classification accuracy/F1 fields.
+
+    The published evidence contract provides measurements keyed by id with a numeric
+    value, metric, and a result locator. Each locator is checked against actual JSON
+    or CSV bytes, rather than accepting a verifier's success flag.
+    """
+    evidence_files = [
+        name
+        for name in files
+        if name.startswith("data/")
+        and PurePosixPath(name).name in {"evidence.json", "metric_evidence.json"}
+    ]
+    if not evidence_files:
+        errors.append("bundle has no generic measurement/evidence record")
+        return
+    evidence = _read_json(files[evidence_files[0]], evidence_files[0], errors)
+    if not isinstance(evidence, dict):
+        errors.append("measurement evidence is not an object")
+        return
+    measurements = evidence.get("measurements")
+    if not isinstance(measurements, list) or not measurements:
+        errors.append("measurement evidence has no raw measured values")
+        return
+    ids: set[str] = set()
+    indexed: dict[str, dict] = {}
+    for measurement in measurements:
+        if not isinstance(measurement, dict):
+            errors.append("invalid measurement record")
+            continue
+        identifier = measurement.get("id")
+        if not isinstance(identifier, str) or not identifier or identifier in ids:
+            errors.append("measurement IDs are missing or duplicated")
+        ids.add(str(identifier))
+        indexed[str(identifier)] = measurement
+        if any(not measurement.get(key) for key in ("unit", "condition", "execution_id")):
+            errors.append(
+                f"measurement {identifier}: missing unit, condition or execution identity"
+            )
+        if not measurement.get("metric") or not _is_number(measurement.get("value")):
+            errors.append(f"measurement {identifier}: missing metric or finite numeric value")
+            continue
+        locator = measurement.get("source")
+        if not isinstance(locator, dict) or not _safe_archive_path(locator.get("path")):
+            errors.append(f"measurement {identifier}: missing safe result locator")
+            continue
+        source = files.get(locator["path"])
+        if source is None:
+            errors.append(f"measurement {identifier}: source result file is missing")
+            continue
+        value = None
+        try:
+            if locator["path"].endswith(".json"):
+                value = json.loads(source)
+                pointer = locator.get("pointer", "")
+                if not isinstance(pointer, str) or not pointer.startswith("/"):
+                    raise ValueError("missing JSON pointer")
+                for part in pointer[1:].split("/"):
+                    part = part.replace("~1", "/").replace("~0", "~")
+                    if isinstance(value, list):
+                        if not re.fullmatch(r"0|[1-9][0-9]*", part):
+                            raise ValueError("invalid JSON array index")
+                        value = value[int(part)]
+                    else:
+                        value = value[part]
+            elif locator["path"].endswith(".csv"):
+                rows = list(csv.DictReader(io.StringIO(source.decode("utf-8-sig"))))
+                row = locator.get("row")
+                if not isinstance(row, int) or isinstance(row, bool) or row < 0:
+                    raise ValueError("invalid CSV row index")
+                value = float(rows[row][locator["column"]])
+            else:
+                raise ValueError("unsupported measurement source format")
+        except (ValueError, TypeError, KeyError, IndexError):
+            errors.append(f"measurement {identifier}: cannot resolve result locator")
+            continue
+        if not _is_number(value) or not math.isclose(
+            float(value),
+            float(measurement["value"]),
+            rel_tol=1e-9,
+            abs_tol=1e-12,
+        ):
+            errors.append(f"measurement {identifier}: evidence disagrees with raw results")
+    summary["measurements"] = len(measurements)
+    records = evidence.get("records", [])
+    record_ids = {item.get("id") for item in records if isinstance(item, dict)}
+    registry = _read_json(
+        files.get("paper-source/source-registry.json", b"{}"), "source registry", errors
+    )
+    sources = registry.get("sources", []) if isinstance(registry, dict) else []
+    aliases = {}
+    source_by_key = {}
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        source_by_key[source.get("key")] = source
+        for key in ("id", "source_id", "cite_key", "bibtex_key", "key", "doi", "url"):
+            if source.get(key):
+                aliases[source[key]] = source.get("key")
+        for alias in source.get("aliases", []):
+            aliases[alias] = source.get("key")
+    claims = evidence.get("claims", [])
+    if not isinstance(claims, list) or not claims:
+        errors.append("evidence has no claim-to-source or claim-to-measurement mapping")
+        return
+    claim_ids = set()
+    for claim in claims:
+        if not isinstance(claim, dict) or not claim.get("id") or not claim.get("text"):
+            errors.append("claim lacks identity or text")
+            continue
+        if claim["id"] in claim_ids:
+            errors.append("duplicate claim identity")
+        claim_ids.add(claim["id"])
+        references = claim.get("evidence_ids", [])
+        if not isinstance(references, list) or not references:
+            errors.append("claim has no evidence provenance")
+            continue
+        if any(identifier not in ids | record_ids | set(aliases) for identifier in references):
+            errors.append("claim refers to unknown evidence")
+        for identifier in references:
+            measured = indexed.get(identifier)
+            if measured:
+                for field in ("metric", "condition", "unit"):
+                    if field in claim and claim[field] != measured.get(field):
+                        errors.append(
+                            f"claim {claim['id']}: {field} differs from measured evidence"
+                        )
+                if (
+                    "value" in claim
+                    and len(references) == 1
+                    and (not _is_number(claim["value"]) or claim["value"] != measured.get("value"))
+                ):
+                    errors.append(f"claim {claim['id']}: value differs from measured evidence")
+        if claim.get("statistical_significance") and not claim.get("statistical_test_id"):
+            errors.append(f"claim {claim['id']}: statistical significance has no test provenance")
+    supported = set()
+    for support in evidence.get("source_support", []):
+        if (
+            not isinstance(support, dict)
+            or support.get("assessment") != "supported"
+            or not support.get("locator")
+            or support.get("claim_id") not in claim_ids
+        ):
+            errors.append("source-support assessment lacks a real claim and inspected-text locator")
+            continue
+        key = aliases.get(support.get("source_id"))
+        if key is None:
+            errors.append("source-support assessment cites an unknown source")
+            continue
+        source = source_by_key[key]
+        scope = support.get("available_text_scope")
+        if scope != source.get("available_text_scope"):
+            errors.append("source-support assessment differs from the inspected text scope")
+        # Select only the declared, archived text. Bibliographic metadata and a green
+        # assessment cannot establish that a quoted excerpt was actually inspected.
+        text_field = {"abstract": "abstract", "full_text": "full_text", "fulltext": "full_text"}
+        inspected = source.get(text_field.get(scope, ""))
+        excerpt = support.get("quoted_excerpt") or support.get("locator")
+        if (
+            not isinstance(excerpt, str)
+            or len(_normalized_quote(excerpt)) < 12
+            or not isinstance(inspected, str)
+            or _normalized_quote(excerpt) not in _normalized_quote(inspected)
+        ):
+            errors.append("source-support quotation is absent from the archived inspected text")
+        supported.add(key)
+    if set(aliases.values()) - supported:
+        errors.append("cited sources lack explicit claim-support records")
+    selection = evidence.get("selection")
+    if (
+        not isinstance(selection, dict)
+        or not isinstance(selection.get("project_hashes"), dict)
+        or not selection["project_hashes"]
+    ):
+        errors.append("measurement evidence has no selected experiment project hashes")
+        return
+    receipts = evidence.get("execution_receipts", [])
+    selected_receipts = [
+        item for item in receipts if isinstance(item, dict) and item.get("selected") is True
+    ]
+    if len(selected_receipts) != 1:
+        errors.append("exactly one isolated experiment execution receipt must be selected")
+    selected = selected_receipts[0] if len(selected_receipts) == 1 else None
+    if selected and selected.get("execution_id") != selection.get("execution_id"):
+        errors.append("selected execution receipt differs from the measured experiment identity")
+    receipt = selected.get("receipt", {}) if selected else {}
+    if (
+        not receipt
+        or receipt.get("returncode") != 0
+        or receipt.get("timed_out")
+        or receipt.get("cancelled")
+    ):
+        errors.append("selected measurements have no successful isolated execution receipt")
+    provenance = receipt.get("provenance", {})
+    if provenance.get("runtime") != "docker" or provenance.get("network") != "none":
+        errors.append("selected execution receipt does not identify the controlled offline runtime")
+    produced = {**provenance.get("input_sha256", {}), **provenance.get("output_sha256", {})}
+    for path, expected in selection["project_hashes"].items():
+        if not _safe_archive_path(path):
+            errors.append("selected experiment project hash has an unsafe path")
+            continue
+        if any(
+            part in _NONDELIVERABLE_PARTS or part.startswith(".env")
+            for part in PurePosixPath(path).parts
+        ) or path.endswith((".pyc", ".log")):
+            continue
+        data = files.get("code/" + path)
+        if data is None or hashlib.sha256(data).hexdigest() != expected:
+            errors.append(f"selected experiment bytes do not match the reproduced project: {path}")
+        if produced.get(path) != expected:
+            errors.append(f"selected project file is not bound to the execution receipt: {path}")
+    for measurement in indexed.values():
+        if measurement.get("execution_id") != selection.get("execution_id"):
+            errors.append("measurement belongs to a different selected experiment execution")
+
+
+def _verify_current(run_dir: Path, *, full_paper: bool = False):
+    errors: list[str] = []
+    warnings: list[str] = [
+        "Automated checks establish file integrity, text correspondence and numeric provenance; "
+        "scientific claim support, page layout and independent reproduction still need review."
+    ]
+    evidence_dir = (
+        run_dir / "validation" if (run_dir / "validation/run.json").is_file() else run_dir
+    )
+    snapshot = _read_json((evidence_dir / "run.json").read_bytes(), "run.json", errors)
+    if not isinstance(snapshot, dict):
+        return errors, warnings, {}
+    summary: dict[str, Any] = {"run_id": snapshot.get("id"), "status": snapshot.get("status")}
+    if snapshot.get("status") != "completed":
+        errors.append("run has not completed")
+    if not snapshot.get("actual_models") or not snapshot.get("topic"):
+        errors.append("run has no actual model or research topic provenance")
+    stages = snapshot.get("stages", [])
+    if len(stages) != 23 or len({item.get("key") for item in stages}) != 23:
+        errors.append("run does not contain all 23 distinct research stages")
+    if any(item.get("status") != "completed" or not item.get("report") for item in stages):
+        errors.append("run has incomplete stages or missing stage reports")
+    if snapshot.get("pending_approval"):
+        errors.append("run still has a pending manual approval")
+    files = _read_archive(run_dir / "bundle.zip", errors)
+    summary["bundle_files"] = len(files)
+    manifest = _read_json(files.get("manifest.json", b""), "manifest.json", errors)
+    if not isinstance(manifest, dict):
+        return errors, warnings, summary
+    if manifest.get("schema_version") != 1:
+        errors.append("unsupported publication manifest version")
+    delivery = snapshot.get("deliverables") or {}
+    if (evidence_dir / "deliverables.json").is_file():
+        delivery = (
+            _read_json(
+                (evidence_dir / "deliverables.json").read_bytes(), "deliverables.json", errors
+            )
+            or {}
+        )
+    if delivery.get("status") != "ready":
+        errors.append("current publication is not ready")
+    if (
+        manifest.get("run_id") != snapshot.get("id")
+        or manifest.get("revision") != snapshot.get("active_revision")
+        or manifest.get("candidate_id") != delivery.get("candidate_id")
+    ):
+        errors.append("manifest is stale or belongs to a different run/publication")
+    entries = manifest.get("files", [])
+    if not isinstance(entries, list) or not entries:
+        errors.append("manifest contains no file inventory")
+        entries = []
+    listed: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not _safe_archive_path(entry.get("logical_path")):
+            errors.append("manifest contains an unsafe or missing logical path")
+            continue
+        name = entry["logical_path"]
+        if name in listed:
+            errors.append(f"manifest contains duplicate file: {name}")
+        listed.add(name)
+        data = files.get(name)
+        if data is None:
+            errors.append(f"manifest file is missing: {name}")
+        elif hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+            errors.append(f"manifest checksum mismatch: {name}")
+        if data is not None and entry.get("size_bytes") != len(data):
+            errors.append(f"manifest size mismatch: {name}")
+    # Recompute the content binding using the published protocol, not a trusted green check.
+    binding_files = (
+        "paper-source/paper.tex",
+        "paper-source/references.bib",
+        "paper-source/source-registry.json",
+    )
+    if all(name in files for name in binding_files):
+        binding = {
+            "inputs": manifest.get("inputs"),
+            "template": manifest.get("provenance", {}).get("template"),
+            "paper_tex": hashlib.sha256(files[binding_files[0]]).hexdigest(),
+            "bibliography": hashlib.sha256(files[binding_files[1]]).hexdigest(),
+            "source_registry": hashlib.sha256(files[binding_files[2]]).hexdigest(),
+            "render": manifest.get("render"),
+            "profile": manifest.get("quality_profile"),
+        }
+        canonical = json.dumps(
+            binding, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode()
+        if hashlib.sha256(canonical).hexdigest() != manifest.get("document_digest"):
+            errors.append("document digest does not bind current sources and quality profile")
+    if listed != set(files) - {"manifest.json"}:
+        errors.append("ZIP contents differ from manifest file inventory")
+    credentials = _credentials()
+    for name, data in files.items():
+        parts = PurePosixPath(name).parts
+        if parts[0] not in _ALLOWED_TOP or any(
+            part in _NONDELIVERABLE_PARTS or part.startswith(".env") for part in parts
+        ):
+            errors.append(f"internal/history clutter in final package: {name}")
+        if name.endswith((".log", ".aux", ".pyc", ".synctex.gz")):
+            errors.append(f"internal build output in final package: {name}")
+        if _secret_findings(data, credentials):
+            errors.append(f"credential-like value in bundle member: {name}")
+    compiler = manifest.get("provenance", {}).get("compiler", {})
+    if compiler.get("runtime") != "docker" or compiler.get("network") != "none":
+        errors.append("publication compiler lacks controlled offline runtime provenance")
+    quality = manifest.get("quality", {})
+    if not isinstance(quality, dict) or quality.get("unresolved_issues"):
+        errors.append("publication manifest records unresolved quality issues")
+    if isinstance(quality, dict) and any(
+        item.get("status") != "passed" for item in quality.get("checks", [])
+    ):
+        errors.append("publication manifest records failed or pending checks")
+    pdf = files.get("paper.pdf")
+    text, pages = "", 0
+    if pdf is None:
+        errors.append("final paper.pdf is missing")
+    else:
+        text, pages = _pdf_text(pdf, errors)
+        primary = delivery.get("primary_pdf") or {}
+        if (
+            primary.get("state") != "valid"
+            or primary.get("sha256") != hashlib.sha256(pdf).hexdigest()
+        ):
+            errors.append("bundled paper.pdf differs from the current registered PDF")
+        local_pdf = run_dir / "paper.pdf"
+        if local_pdf.is_file() and local_pdf.read_bytes() != pdf:
+            errors.append("downloaded paper.pdf differs from the final archive")
+    summary["pdf"] = "inspected" if text else "missing or invalid"
+    summary["pages"] = pages
+    manuscripts = [
+        name
+        for name in files
+        if name.startswith("paper-source/")
+        and PurePosixPath(name).name in {"paper.md", "manuscript.md"}
+    ]
+    markdown = ""
+    if len(manuscripts) != 1:
+        errors.append("package must contain exactly one current Markdown manuscript source")
+    else:
+        try:
+            markdown = files[manuscripts[0]].decode("utf-8")
+        except UnicodeDecodeError:
+            errors.append("manuscript source is not UTF-8")
+        tex_text = "\n".join(
+            value.decode("utf-8", errors="replace")
+            for name, value in files.items()
+            if name.startswith("paper-source/") and name.endswith(".tex")
+        )
+        _check_paper_content(
+            markdown, text, manifest, errors, summary, full_paper=full_paper, tex_text=tex_text
+        )
+    _check_citation_files(files, markdown, text, errors, summary)
+    _check_reproduction(files, manifest, errors)
+    _check_generic_measurements(files, errors, summary)
+    return errors, warnings, summary
+
+
+def verify(run_dir: Path, *, full_paper: bool = False):
+    run_dir = run_dir.expanduser().resolve()
+    snapshot_path = run_dir / "validation/run.json"
+    if not snapshot_path.is_file():
+        snapshot_path = run_dir / "run.json"
+    if snapshot_path.is_file():
+        try:
+            snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+            if isinstance(snapshot, dict) and snapshot.get("workflow_version") == NEW_WORKFLOW:
+                return _verify_current(run_dir, full_paper=full_paper)
+        except (OSError, ValueError):
+            pass
+    return _verify_legacy(run_dir)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check a real ResearchPilot run directory.")
     parser.add_argument("run_directory", type=Path)
+    parser.add_argument(
+        "--full-paper",
+        action="store_true",
+        help="Require the declared full-paper body-length profile as well.",
+    )
+    parser.add_argument("--report", type=Path, help="Write machine-readable validation evidence.")
     args = parser.parse_args(argv)
-    errors, warnings, summary = verify(args.run_directory)
+    errors, warnings, summary = verify(args.run_directory, full_paper=args.full_paper)
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(
+            json.dumps(
+                {"errors": errors, "warnings": warnings, "summary": summary},
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     if summary:
         print(
             "Run {run_id}: status={status}, artifacts={artifacts}, bundle_files={bundle_files}, "

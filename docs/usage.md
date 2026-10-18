@@ -1,98 +1,80 @@
 # 使用指南
 
-## 环境配置
+ResearchPilot 按 AutoResearchClaw 的 23 个研究阶段运行。自动模式连续研究；手动模式在每个阶段完成后停下，展示结果、检查项和局限，由用户批准或提出修改。
 
-ResearchPilot 面向本机 Linux 环境。推荐 Python 3.12、uv 和 Node.js 20 或更新版本。项目根目录的 `.env.example` 说明配置项名称；复制为 `.env` 后，在本机编辑，不要提交真实密钥。
+## 安装与启动
 
-```dotenv
-OPENAI_API=https://your-provider.example/v1
-API_KEY=your-secret
-RESEARCHPILOT_MODEL=gpt-6-astra
-RESEARCHPILOT_DATA_DIR=./data
-```
-
-`OPENAI_API` 接收 OpenAI 兼容服务的 API 基地址，`API_KEY` 由后端私下读取。优先模型是 `gpt-6-astra`；如果它因提供方明确的模型不可用或请求失败，系统可以尝试配置的已验证回退模型 `gpt-5.6-sol`，并在运行记录中标记实际使用的模型。系统不会把密钥放入公开配置 API、浏览器或成果包。不要在 Topic 或介入指令中粘贴密钥。
-
-## 启动应用
-
-从项目根目录安装 Python 依赖并启动后端：
+需要 Linux、Python 3.12、uv、Node.js 20+、Docker，以及用于检查 PDF 的 Poppler 工具（`pdfinfo`、`pdftotext`）。根目录 `.env.example` 列出配置名。复制为 `.env`，填写 `OPENAI_API` 和 `API_KEY`，模型默认为 `gpt-5.6-terra`，`RESEARCHPILOT_REASONING_EFFORT` 默认为 `xhigh`。默认不自动切换备用模型。
 
 ```bash
 uv sync --python /usr/bin/python3 --extra dev
+docker build -t researchpilot-cpu:1 deploy/containers
 uv run researchpilot serve
 ```
 
-在另一个终端启动工作台：
+容器镜像包含科学计算依赖、XeLaTeX 和中英文字体。首次构建需要网络；研究期间生成代码的容器不联网。API 进程需要访问本机 Docker 服务。镜像不可用时执行会明确失败，不会改为在宿主机运行生成代码。详见 [执行环境](../deploy/containers/README.md)。
+
+另开终端：
 
 ```bash
 npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-使用 Vite 输出的本地地址访问界面。API 默认地址为 `http://127.0.0.1:8000`；健康状态可通过 `/api/health` 查看。默认数据目录是项目根目录下的 `data/`，可用 `RESEARCHPILOT_DATA_DIR` 指向其他本机路径。
-
-如果本机的 8000 端口已被占用，可改用 8765，并同步设置前端代理：
+前端通常在 `http://127.0.0.1:5173`，API 默认在 `http://127.0.0.1:8000`。更换 API 端口时同步设置 Vite 代理：
 
 ```bash
 uv run researchpilot serve --port 8765
 RESEARCHPILOT_API_ORIGIN=http://127.0.0.1:8765 npm --prefix frontend run dev
 ```
 
-连接这个后端运行演示脚本时，添加 `--base-url http://127.0.0.1:8765`。
+独立部署前端时设置 `VITE_API_ORIGIN`，并将前端完整 origin 加入后端 `RESEARCHPILOT_CORS_ORIGINS`。前后端共享 HTTP 契约，无需共享运行目录或模型配置。见 [API 文档](api.md)。
 
-## 创建和跟进研究
+## 新建研究
 
-输入可检验的 Topic，并选择 wine 或 digits 数据集，也可以上传满足行数、列数、数值特征和类别数量约束的 CSV。描述明确的数据对象、比较因素和可测量结果，能让研究计划更可执行。
+输入明确的研究问题，选择语言、模式和预算。默认“根据研究计划选择”允许研究核心设计可在 CPU 上执行的实验；也可选择 Wine、Digits 或符合上传约束的数值分类 CSV。需要 GPU、不可用数据或超出资源预算的课题会暴露限制，系统不会编造实验。
 
-系统按阶段产出研究问题、文献、计划、实验、分析、论文、核查和打包结果。每个阶段都能查看状态和已生成的产物。元数据检索无结果、模型调用失败、预算耗尽、PDF 编译失败和 CPU 实验失败都会保留为对应的错误状态或说明；这些情况不会显示成已完成研究。
+默认上限为 128 次模型请求、800,000 tokens、3,600 秒实验及编译执行时间。重试也计入模型请求；实际 token 来自提供方用量。耗尽预算会停止并保存工作，系统不会自行提高用户上限。
 
-在人工检查点，提交更改后的假设、比较方法、预算或写作要求。服务记录指令、研究修订号和生效阶段；受影响的后续实验或文本会重新计算或标为过期。暂停、继续、取消和修改研究计划是不同操作，重连后可以从后端保存的快照恢复当前状态。
+## 手动逐阶段参与
 
-## 运行本机 CPU 演示
+每个阶段结束后查看报告、成果、检查项及局限。满意时点击批准继续；需要修改时输入具体意见，再请求修改。系统保存指令和新修订，重新执行受影响的阶段，并在每个重做阶段再次等待批准。
 
-启动后端后，在项目根目录执行：
+浏览器关闭、断线、刷新或 API 重启不会代替用户批准。暂停只中断执行；恢复只继续未完成工作。最终验证完成后，手动模式仍需最后一次明确批准，论文才成为可导出的最终成果。
 
-```bash
-uv run python scripts/run_demo.py --model gpt-6-astra --cpu-only
+## 查看和下载
+
+论文视图优先显示 PDF。最终成果集中列出论文、源码、程序、数据和图表，可下载完整复现包。论文源文件保留 Markdown/LaTeX 作为编辑材料，PDF 是主要阅读成果。
+
+草稿会明确标识为草稿。未通过引用、证据、编译、排版或重大评审问题检查时，不会冒充最终论文。中间报告、调试记录及旧修订通过“过程/历史”查看，不混入默认成果包。
+
+最终包包含：
+
+```text
+paper.pdf
+paper-source/
+code/
+data/
+figures/
+README.md
+manifest.json
 ```
 
-脚本通过 HTTP API 创建实际运行，默认预算为 24 次模型调用、80,000 tokens 和 1,200 秒 CPU 时间，整体演示截止时间为 30 分钟。可用 `--topic` 提供研究问题、`--base-url` 指定本地 API 地址、`--output` 指定成果目录、`--deadline-seconds` 调整总时限。
+解压后依照包内 README 的实际命令复现实验。镜像、依赖和输入记录用于核对环境；计时等环境敏感结果应与数值测量分开比较。
 
-需要演示中途介入时：
+维护者可用 [独立复现工具](../scripts/REPRODUCTION.md) 从下载的 ZIP 在新隔离目录重跑，检查环境、重新生成的结果及数值差异。该工具先移除明确标记的旧输出，避免把包内已有结果误当成复现成功。
 
-```bash
-uv run python scripts/run_demo.py \
-  --intervene "增加随机森林对照，并把讨论限定为描述性结论。"
-```
+## API 与命令行
 
-运行保持自动模式。计划阶段完成后，脚本会保存修改前快照，通过独立的修订接口提交指令，并从计划阶段重跑后续工作；不会把检查点回复伪装成版本化修改。若计划未完成、修订没有生效或运行失败，脚本会报错并保存诊断。
-
-如果研究已从工作台或 API 创建，可指定已有运行 ID 监控并下载结果，不会创建新的运行：
+工作台并非运行研究的必要条件。`scripts/run_demo.py` 通过公开 API 创建或跟进运行，`scripts/verify_deliverables.py` 独立检查下载成果。先查看各脚本 `--help` 了解当前参数。自动模式示例：
 
 ```bash
-uv run python scripts/run_demo.py --base-url http://127.0.0.1:8765 --run-id <run-id>
-```
-
-运行中的任务会继续被轮询；完成后脚本下载当前有效产物和成果 ZIP。已有的 `diagnostics.json` 会移入 `diagnostics-history/` 留存，再保存新的失败诊断；已失败的任务仍以非零状态退出。`--run-id` 与 `--intervene` 不能一起使用，计划修改需通过工作台或单独的新建演示运行完成。
-
-## 产物与验证
-
-默认路径为 `deliverables/demo/<run-id>/`：
-
-- `run.json` 是最后一次完整 RunSnapshot，包含状态、实际模型、文献、实验数据和事件。
-- `artifact_manifest.json` 和 `artifacts/` 保存可下载产物及其 SHA-256 校验信息。
-- `bundle.zip` 是服务端生成的研究成果包。
-- 发生失败时，`diagnostics.json` 保存脱敏诊断和最近快照。
-- 再次监控已有运行时，较早的失败诊断保存在 `diagnostics-history/`，不会被静默覆盖。
-
-完成后执行：
-
-```bash
+uv run python scripts/run_demo.py --base-url http://127.0.0.1:8000 --model gpt-5.6-terra --cpu-only
 uv run python scripts/verify_deliverables.py deliverables/demo/<run-id>
 ```
 
-核验器检查有效阶段与状态、来源元数据、引文和 BibTeX、实验 JSON 与 CSV、论文测量值、文件校验和、ZIP 完整性与敏感信息。PDF 是可选编译产物：缺失时会提示检查编译记录；存在时必须通过 PDF 结构检查。
+日常手动研究由用户在工作台或 API 明确决策。`scripts/validate_manual.py` 是单独的自动验收客户端：调用它会按测试计划提交批准和修改，验证全部阶段、幂等及恢复行为。这类决策会标明来自测试客户端，不等于用户已审核论文。
 
-## 适用范围
+## 历史研究
 
-首版针对本地 CPU 可完成的小型表格分类研究。只支持固定实验工具中的 logistic regression、random forest、median/KNN 填补和有限随机种子，不支持任意生成代码、GPU 训练、物理实验或任意领域的自主研究。公开书目元数据验证只确认书目身份；没有读到全文时，系统不得把摘要或标题表述成全文证据。所有研究结论都应对照原始结果和实验限制解读。
+旧八阶段记录保留原始结果与下载，标记为历史工作流。需要继续研究时使用“克隆到新流程”，新运行从 23 个待执行阶段开始，并保留来源关联。旧结果不会被标成已通过新增的文献、评审或 PDF 检查。

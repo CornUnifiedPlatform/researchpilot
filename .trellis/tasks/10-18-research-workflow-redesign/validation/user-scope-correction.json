@@ -1,0 +1,28 @@
+{
+  "at": "2026-10-18T16:32:19.666216+00:00",
+  "requested_model": "gpt-5.6-terra",
+  "reasoning_effort": "xhigh",
+  "paid_validation": "canceled; no automatic resume",
+  "product_api_sessions": "79733/78637 exited143",
+  "product_observers": "83635/40157 exited1 on pause",
+  "baseline_session": "50279 exited130; parent/worker stopped",
+  "configuration_applied": true,
+  "loaded_model": "gpt-5.6-terra",
+  "loaded_reasoning_effort": "xhigh",
+  "default_fallback_models": [],
+  "focused_local_tests_passed": 14,
+  "review": "passed; no remaining issue in this correction",
+  "paid_calls_for_configuration_change": 0,
+  "scientific_quality_claim": "not established; user canceled extra research/comparison validation",
+  "latest_direction": {
+    "at": "2026-10-18T17:11:51.118062+00:00",
+    "single_run_id": "22c963d8e2ff4a06953a1298b26df3fd",
+    "user_requested_resume": true,
+    "model": "gpt-5.6-terra",
+    "reasoning_effort": "xhigh",
+    "original_budgets_preserved": true,
+    "prior_completed_stages_preserved": 5,
+    "extra_comparison_and_manual_trials": "remain stopped",
+    "live_status": "running"
+  }
+}

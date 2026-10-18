@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownToLine,
@@ -24,7 +24,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  SendHorizontal,
   Settings2,
   Sparkles,
   Square,
@@ -33,7 +32,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api } from "./api/client";
+import { api, resolveApiUrl } from "./api/client";
 import type {
   ArtifactRecord,
   DatasetOption,
@@ -41,39 +40,19 @@ import type {
   PublicConfig,
   ResearchEvent,
   RunSnapshot,
-  RunStage,
   StageKey,
   StageStatus,
+  WorkflowCatalog,
 } from "./api/types";
-import { STAGE_ORDER } from "./api/types";
+import { ApprovalPanel } from "./components/ApprovalPanel";
+import { StageReportView } from "./components/StageReport";
+import { FinalDeliverables, PaperDelivery, ExportButton } from "./components/Deliverables";
 import { useResearchRun } from "./hooks/useResearchRun";
 
-type RunTab = "overview" | "sources" | "experiment" | "paper" | "artifacts";
-type RestartFrom = "literature" | "plan" | "writing";
+type RunTab = "overview" | "sources" | "experiment" | "paper" | "artifacts" | "history";
+type RestartFrom = string;
 
-const MAX_TOKEN_BUDGET = 500_000;
-
-const STAGE_ICONS: Record<StageKey, typeof BookOpen> = {
-  brief: Sparkles,
-  literature: BookOpen,
-  plan: Settings2,
-  experiment: FlaskConical,
-  analysis: Activity,
-  writing: FileText,
-  review: CheckCircle2,
-  export: FolderOpen,
-};
-
-const STAGE_COPY: Record<StageKey, string> = {
-  brief: "明确研究问题、范围和可验证的目标。",
-  literature: "搜索真实学术来源，记录可用证据范围。",
-  plan: "整理假设、数据、对照组和评估方式。",
-  experiment: "在本机 CPU 上执行已确认的实验计划。",
-  analysis: "汇总测量结果并生成图表与结果说明。",
-  writing: "根据已保存的来源和实验结果撰写论文。",
-  review: "核对数字、引用和结论中的证据边界。",
-  export: "整理论文、代码、数据和研究过程记录。",
-};
+const MAX_TOKEN_BUDGET = 10_000_000;
 
 function readRunId() {
   return new URLSearchParams(window.location.search).get("run");
@@ -89,6 +68,7 @@ function setRunLocation(runId: string | null) {
 
 function App() {
   const [runId, setRunId] = useState<string | null>(readRunId);
+  const [catalog, setCatalog] = useState<WorkflowCatalog | null>(null);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [runs, setRuns] = useState<RunSnapshot[]>([]);
@@ -101,11 +81,13 @@ function App() {
   const loadHome = useCallback(async () => {
     setLoadingHome(true);
     try {
-      const [publicConfig, serviceHealth, runResponse] = await Promise.all([
+      const [publicConfig, serviceHealth, runResponse, workflow] = await Promise.all([
         api.config(),
         api.health(),
         api.listRuns(),
+        api.workflow(),
       ]);
+      setCatalog(workflow);
       setConfig(publicConfig);
       setHealth(serviceHealth);
       setRuns(runResponse.runs);
@@ -171,7 +153,7 @@ function App() {
           <div className="brand-mark" aria-hidden="true"><span /><span /><span /></div>
           <div>
             <div className="brand-name">ResearchPilot</div>
-            <div className="brand-caption">LOCAL RESEARCH STUDIO</div>
+            <div className="brand-caption">本地科研工作空间</div>
           </div>
         </div>
 
@@ -229,6 +211,8 @@ function App() {
           <RunPage
             key={runId}
             runId={runId}
+            catalog={catalog}
+            onCreated={onCreated}
             config={config}
             onBack={goHome}
             onActionDone={onActionDone}
@@ -287,7 +271,7 @@ function HomePage(props: HomePageProps) {
         <section className="runs-section" aria-labelledby="runs-heading">
           <div className="section-heading-row">
             <div>
-              <div className="section-kicker">RESEARCH HISTORY</div>
+              <div className="section-kicker">研究历史</div>
               <h2 id="runs-heading">最近研究</h2>
             </div>
             <div className="run-count"><span>{runs.length}</span> 项</div>
@@ -345,19 +329,21 @@ interface NewResearchFormProps {
 
 function NewResearchForm({ config, serviceError, onRetry, disabled, onCreated, onNotice }: NewResearchFormProps) {
   const [topic, setTopic] = useState("");
-  const [dataset, setDataset] = useState("wine");
-  const [mode, setMode] = useState<"auto" | "guided">("auto");
+  const [dataset, setDataset] = useState("auto");
+  const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [language, setLanguage] = useState<"en" | "zh">("en");
-  const [model, setModel] = useState("gpt-6-astra");
-  const [budgets, setBudgets] = useState({ max_calls: 24, max_tokens: 80000, cpu_seconds: 1200 });
+  const [model, setModel] = useState("");
+  const [budgets, setBudgets] = useState({ max_calls: 128, max_tokens: 800000, cpu_seconds: 3600 });
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [targetColumn, setTargetColumn] = useState("");
   const [uploadInfo, setUploadInfo] = useState<{ id: string; name: string; rows: number; columns: string[] } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const settingsInitialized = useRef(false);
 
   useEffect(() => {
-    if (!config) return;
+    if (!config || settingsInitialized.current) return;
+    settingsInitialized.current = true;
     setModel(config.default_model);
     setBudgets(config.default_budgets);
     const firstDataset = config.datasets[0];
@@ -421,12 +407,12 @@ function NewResearchForm({ config, serviceError, onRetry, disabled, onCreated, o
       <div className="create-topline">
         <div className="create-icon"><Plus size={19} /></div>
         <div className="create-title-block">
-          <div className="section-kicker">START A STUDY</div>
+          <div className="section-kicker">创建课题</div>
           <h2 id="create-heading">新建研究</h2>
         </div>
         <span className="create-number">01 <i>/</i> 01</span>
       </div>
-      <p className="create-intro">描述你想回答的问题，ResearchPilot 会整理研究计划并执行本机实验。</p>
+      <p className="create-intro">描述你想回答的问题，ResearchPilot 会完成文献研究、实验迭代、论文评审与 PDF 整理。</p>
 
       {!config && serviceError ? (
         <div className="config-unavailable"><p>{serviceError}</p><button className="secondary-button" type="button" onClick={onRetry}><RefreshCw size={14} />重新连接</button></div>
@@ -442,7 +428,7 @@ function NewResearchForm({ config, serviceError, onRetry, disabled, onCreated, o
             className="topic-input"
             value={topic}
             onChange={(event) => setTopic(event.target.value)}
-            placeholder="例如：训练样本量与特征缺失如何影响轻量分类模型的表现？"
+            placeholder="例如：在有限 CPU 预算下，哪些优化策略能提高稀疏线性系统的求解效率？"
             rows={3}
             required
             maxLength={600}
@@ -459,6 +445,7 @@ function NewResearchForm({ config, serviceError, onRetry, disabled, onCreated, o
             </select>
             <ChevronDown size={16} />
           </div>
+          {dataset === "auto" && <p className="dataset-help">根据课题设计数据与实验，使用可获得的数据或可复现的生成过程。实验使用本机 CPU，超出资源能力的课题会明确说明。</p>}
           {dataset === "upload:new" && (
             <div className="upload-fields">
               <label className="file-drop" htmlFor="csv-file" role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); document.getElementById("csv-file")?.click(); } }}>
@@ -476,23 +463,24 @@ function NewResearchForm({ config, serviceError, onRetry, disabled, onCreated, o
 
           <div className="form-divider" />
           <div className="field-row-label"><span>运行方式</span></div>
-          <div className="segmented-control" role="radiogroup" aria-label="研究运行方式">
-            <button type="button" role="radio" aria-checked={mode === "auto"} className={mode === "auto" ? "segment-active" : ""} onClick={() => setMode("auto")}>
-              <Sparkles size={15} /><span>自动研究</span><small>按计划连续推进</small>
+          <div className="segmented-control" role="radiogroup" aria-label="研究运行方式" onKeyDown={(event) => { if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); const nextMode = mode === "auto" ? "manual" : "auto"; setMode(nextMode); event.currentTarget.querySelectorAll<HTMLButtonElement>("button")[nextMode === "auto" ? 0 : 1]?.focus(); } }}>
+            <button type="button" role="radio" tabIndex={mode === "auto" ? 0 : -1} aria-checked={mode === "auto"} className={mode === "auto" ? "segment-active" : ""} onClick={() => setMode("auto")}>
+              <Sparkles size={15} /><span>自动研究</span><small>自动研究、评审与修订</small>
             </button>
-            <button type="button" role="radio" aria-checked={mode === "guided"} className={mode === "guided" ? "segment-active" : ""} onClick={() => setMode("guided")}>
-              <MessageSquareText size={15} /><span>协同研究</span><small>关键节点等待确认</small>
+            <button type="button" role="radio" tabIndex={mode === "manual" ? 0 : -1} aria-checked={mode === "manual"} className={mode === "manual" ? "segment-active" : ""} onClick={() => setMode("manual")}>
+              <MessageSquareText size={15} /><span>手动研究</span><small>每个环节汇报并等待确认</small>
             </button>
           </div>
 
+          <p className="budget-summary">本次上限：{budgets.max_calls} 次模型调用 · {budgets.max_tokens.toLocaleString()} Token · {formatDuration(budgets.cpu_seconds)} CPU 时间。达到上限会停止并保留已完成工作，可在高级设置中调整。</p>
           <details className="advanced-settings">
             <summary><Settings2 size={15} />高级设置 <ChevronDown size={14} /></summary>
             <div className="advanced-grid">
               <label className="compact-field field-wide"><span>模型</span><input value={model} onChange={(event) => setModel(event.target.value)} /></label>
-              <label className="compact-field"><span>论文语言</span><select value={language} onChange={(event) => setLanguage(event.target.value as "en" | "zh")}><option value="en">English</option><option value="zh">中文</option></select></label>
-              <label className="compact-field"><span>模型调用上限</span><input type="number" min="1" max="500" value={budgets.max_calls} onChange={(event) => updateBudget("max_calls", event.target.value)} /></label>
-              <label className="compact-field"><span>Token 上限</span><input type="number" min="1000" step="1000" value={budgets.max_tokens} onChange={(event) => updateBudget("max_tokens", event.target.value)} /></label>
-              <label className="compact-field"><span>CPU 时间上限（秒）</span><input type="number" min="60" step="60" value={budgets.cpu_seconds} onChange={(event) => updateBudget("cpu_seconds", event.target.value)} /></label>
+              <label className="compact-field"><span>论文语言</span><select value={language} onChange={(event) => setLanguage(event.target.value as "en" | "zh")}><option value="en">英文</option><option value="zh">中文</option></select></label>
+              <label className="compact-field"><span>模型调用上限</span><input type="number" min="4" max="1024" step="1" value={budgets.max_calls} onChange={(event) => updateBudget("max_calls", event.target.value)} /></label>
+              <label className="compact-field"><span>Token 上限</span><input type="number" min="1000" max="10000000" step="1" value={budgets.max_tokens} onChange={(event) => updateBudget("max_tokens", event.target.value)} /></label>
+              <label className="compact-field"><span>CPU 时间上限（秒）</span><input type="number" min="30" max="28800" step="1" value={budgets.cpu_seconds} onChange={(event) => updateBudget("cpu_seconds", event.target.value)} /></label>
             </div>
           </details>
 
@@ -518,7 +506,7 @@ function RunListRow({ run, onOpen }: { run: RunSnapshot; onOpen: () => void }) {
       </span>
       <span className="run-row-content">
         <span className="run-row-title">{displayRunTitle(run)}</span>
-        <span className="run-row-meta"><span>{statusLabel(run.status)}</span><i />{run.current_stage ? stageTitle(run.current_stage) : "等待开始"}<i />{formatShortDate(run.updated_at)}</span>
+        <span className="run-row-meta"><span>{statusLabel(run.status)}</span><i />{run.current_stage ? stageTitle(run.current_stage, run) : "等待开始"}<i />{formatShortDate(run.updated_at)}</span>
       </span>
       <span className="run-progress"><span style={{ width: `${progress}%` }} /></span>
       <ArrowRight size={16} className="run-row-arrow" />
@@ -528,18 +516,26 @@ function RunListRow({ run, onOpen }: { run: RunSnapshot; onOpen: () => void }) {
 
 interface RunPageProps {
   runId: string;
+  catalog: WorkflowCatalog | null;
+  onCreated: (run: RunSnapshot) => void;
   config: PublicConfig | null;
   onBack: () => void;
   onActionDone: (run: RunSnapshot) => void;
   onNotice: (message: string) => void;
 }
 
-function RunPage({ runId, config, onBack, onActionDone, onNotice }: RunPageProps) {
-  const { run, loading, error, connected, refresh } = useResearchRun(runId);
+function RunPage({ runId, catalog, onCreated, config, onBack, onActionDone, onNotice }: RunPageProps) {
+  const { run, loading, error, connected, refresh, applySnapshot } = useResearchRun(runId);
   const [tab, setTab] = useState<RunTab>("overview");
   const [selectedStage, setSelectedStage] = useState<StageKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const initialViewSelected = useRef(false);
+  useEffect(() => {
+    if (!run || initialViewSelected.current) return;
+    initialViewSelected.current = true;
+    if (run.status === "completed" && run.deliverables.primary_pdf) setTab("paper");
+  }, [run]);
 
   useEffect(() => {
     if (run) onActionDone(run);
@@ -550,9 +546,10 @@ function RunPage({ runId, config, onBack, onActionDone, onNotice }: RunPageProps
     setActionError(null);
     try {
       const snapshot = await action();
-      await refresh();
+      applySnapshot(snapshot);
       onActionDone(snapshot);
       onNotice(message);
+      return true;
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "操作未完成。 ");
       try {
@@ -560,6 +557,7 @@ function RunPage({ runId, config, onBack, onActionDone, onNotice }: RunPageProps
       } catch {
         // Keep the original action error visible if the follow-up refresh also fails.
       }
+      return false;
     } finally {
       setBusy(false);
     }
@@ -568,7 +566,7 @@ function RunPage({ runId, config, onBack, onActionDone, onNotice }: RunPageProps
   const handleIntervention = (instruction: string, restartFrom?: RestartFrom, maxTokens?: number) => {
     const requeuesRevision = ["completed", "failed", "paused", "queued"].includes(run?.status ?? "");
     return perform(async () => {
-      if (run?.status === "failed" && restartFrom === "writing" && maxTokens !== undefined) {
+      if (run?.status === "failed" && maxTokens !== undefined) {
         await api.updateTokenBudget(runId, maxTokens);
       }
       return api.intervene(runId, instruction, restartFrom);
@@ -602,27 +600,30 @@ function RunPage({ runId, config, onBack, onActionDone, onNotice }: RunPageProps
                 <span className={`live-indicator ${connected ? "live-connected" : ""}`}><span />{connected ? "实时更新" : ["completed", "failed", "cancelled"].includes(run.status) ? "进度已同步" : "重新连接中"}</span>
               </div>
             </div>
-            <RunActions run={run} busy={busy} onPause={() => void perform(() => api.pause(run.id), "研究已暂停。 ")} onResume={() => void perform(() => api.resume(run.id), "研究已继续。 ")} onCancel={() => void perform(() => api.cancel(run.id), "研究已取消。 ")} />
+            <RunActions run={run} busy={busy} onPause={() => void perform(() => api.pause(run.id), "已提交暂停请求，状态将同步更新。")} onResume={() => void perform(() => api.resume(run.id), "研究已恢复；待确认的阶段仍需单独认可。")} onCancel={() => void perform(() => api.cancel(run.id), "研究已取消。 ")} />
           </div>
 
           {error && <div className="inline-error page-inline-error" role="status">{error}</div>}
-          {run.error && <div className={`run-error-banner ${run.error.recoverable ? "" : "nonrecoverable"}`}><CircleHelp size={17} /><div><strong>{run.error.code}</strong><span>{run.error.message}</span></div></div>}
-          {run.status === "waiting_for_user" && <GuidedReplyPanel run={run} busy={busy} onSubmit={(instruction) => void perform(() => api.resume(run.id, instruction), "已提交回复，研究将继续。 ")} />}
+          {run.error && <div className={`run-error-banner ${run.error.recoverable ? "" : "nonrecoverable"}`}><CircleHelp size={17} /><div><strong>研究暂未完成</strong><span>{run.error.message}</span></div></div>}
+          {run.workflow_version === "legacy-8-v1" && <div className="legacy-notice"><div><strong>历史研究 · 原有 8 阶段流程</strong><p>已有论文和文件可以继续阅读、下载。继续研究会复制课题与设置，创建新的完整流程；历史记录保持原样。</p></div><button className="secondary-button" disabled={busy} onClick={() => void perform(async () => { const next = await api.clone(run.id); onCreated(next); return next; }, "已创建完整流程研究。")}>使用完整流程重新研究 <ArrowRight size={15} /></button></div>}
+          {run.pending_approval && <ApprovalPanel key={run.pending_approval.id} run={run} onSnapshot={applySnapshot} onRefresh={refresh} onNotice={onNotice} />}
 
           <RunMetrics run={run} />
           <div className="run-tabs" role="tablist" aria-label="研究视图">
             <RunTabButton tab="overview" selected={tab} set={setTab} icon={<Activity size={16} />} label="研究进度" />
-            <RunTabButton tab="sources" selected={tab} set={setTab} icon={<BookOpen size={16} />} label="文献来源" count={run.sources.length} />
+            <RunTabButton tab="sources" selected={tab} set={setTab} icon={<BookOpen size={16} />} label="文献来源" count={run.workflow_version === "legacy-8-v1" ? run.sources.length : undefined} />
             <RunTabButton tab="experiment" selected={tab} set={setTab} icon={<FlaskConical size={16} />} label="实验结果" />
             <RunTabButton tab="paper" selected={tab} set={setTab} icon={<FileText size={16} />} label="论文预览" />
-            <RunTabButton tab="artifacts" selected={tab} set={setTab} icon={<FolderOpen size={16} />} label="成果文件" count={run.artifacts.filter((item) => item.state === "valid").length} />
+            <RunTabButton tab="artifacts" selected={tab} set={setTab} icon={<FolderOpen size={16} />} label="最终成果" />
+            <RunTabButton tab="history" selected={tab} set={setTab} icon={<Clock3 size={16} />} label="过程与历史" />
           </div>
 
-          {tab === "overview" && <OverviewPanel run={run} selectedStage={selectedStage} onSelectStage={setSelectedStage} onIntervene={handleIntervention} busy={busy} />}
-          {tab === "sources" && <SourcesPanel sources={run.sources} />}
+          {tab === "overview" && <OverviewPanel run={run} catalog={catalog} selectedStage={selectedStage} onSelectStage={setSelectedStage} onIntervene={handleIntervention} busy={busy} />}
+          {tab === "sources" && <SourcesPanel run={run} />}
           {tab === "experiment" && <ExperimentPanel run={run} />}
           {tab === "paper" && <PaperPanel run={run} />}
-          {tab === "artifacts" && <ArtifactsPanel run={run} />}
+          {tab === "artifacts" && <FinalDeliverables run={run} onPaper={() => setTab("paper")} onHistory={() => setTab("history")} />}
+          {tab === "history" && <ArtifactsPanel run={run} />}
           {actionError && <div className="inline-error action-error" role="alert">{actionError}</div>}
         </>
       ) : null}
@@ -631,44 +632,12 @@ function RunPage({ runId, config, onBack, onActionDone, onNotice }: RunPageProps
 }
 
 function RunActions({ run, busy, onPause, onResume, onCancel }: { run: RunSnapshot; busy: boolean; onPause: () => void; onResume: () => void; onCancel: () => void }) {
-  const active = ["queued", "running", "waiting_for_user", "pausing"].includes(run.status);
-  return (
-    <div className="run-actions">
-      {run.status === "running" ? (
-        <button className="secondary-button" onClick={onPause} disabled={busy}><Pause size={15} />暂停</button>
-      ) : run.status === "paused" ? (
-        <button className="primary-button small-primary" onClick={onResume} disabled={busy}><Play size={15} />继续</button>
-      ) : null}
-      {active && <button className="danger-quiet-button" onClick={() => { if (window.confirm("取消后，本次研究会保留已有记录。确认取消吗？")) onCancel(); }} disabled={busy} title="取消研究"><Square size={13} />取消</button>}
-      <span className="actions-divider" />
-      <span className="revision-label">修订 <strong>{run.active_revision}</strong></span>
-    </div>
-  );
-}
-
-function GuidedReplyPanel({ run, busy, onSubmit }: { run: RunSnapshot; busy: boolean; onSubmit: (instruction: string) => void }) {
-  const [reply, setReply] = useState("");
-  const promptEvent = [...run.events].reverse().find((event) => event.kind === "human_prompt");
-  const prompt = promptEvent?.payload.prompt;
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!reply.trim()) return;
-    onSubmit(reply.trim());
-    setReply("");
-  };
-  return (
-    <section className="guided-reply-panel" aria-labelledby="guided-reply-heading">
-      <div className="guided-reply-mark"><MessageSquareText size={18} /></div>
-      <div className="guided-reply-content">
-        <div className="guided-reply-heading"><span className="section-kicker">YOUR REVIEW IS NEEDED</span><h2 id="guided-reply-heading">研究正在等待你的确认</h2></div>
-        <p>{typeof prompt === "string" && prompt.trim() ? prompt : "研究流程已到达人工检查点，请查看当前研究阶段并给出反馈后继续。"}</p>
-        <form className="guided-reply-form" onSubmit={submit}>
-          <textarea value={reply} onChange={(event) => setReply(event.target.value)} placeholder="写下你的决定、补充信息或修改意见…" aria-label="对研究检查点的回复" rows={2} disabled={busy} />
-          <button className="primary-button small-primary" type="submit" disabled={busy || !reply.trim()}>{busy ? <LoaderCircle className="spin" size={15} /> : <SendHorizontal size={15} />}提交并继续</button>
-        </form>
-      </div>
-    </section>
-  );
+  return <div className="run-actions">
+    {run.available_actions.includes("pause") && <button className="secondary-button" onClick={onPause} disabled={busy || run.status === "pausing"}><Pause size={15} />{run.status === "pausing" ? "正在暂停…" : "暂停"}</button>}
+    {run.available_actions.includes("resume") && <button className="primary-button small-primary" onClick={onResume} disabled={busy}><Play size={15} />恢复研究</button>}
+    {run.available_actions.includes("cancel") && <button className="danger-quiet-button" onClick={() => { if (window.confirm("取消后会保留已有记录。确认取消研究吗？")) onCancel(); }} disabled={busy}><Square size={13} />取消</button>}
+    <span className="revision-label">{run.mode === "auto" ? "自动模式" : run.mode === "manual" ? "手动模式" : "历史协同模式"} · 修订 <strong>{run.active_revision}</strong></span>
+  </div>;
 }
 
 function RunMetrics({ run }: { run: RunSnapshot }) {
@@ -690,61 +659,30 @@ function RunTabButton({ tab, selected, set, icon, label, count }: { tab: RunTab;
   return <button role="tab" aria-selected={selected === tab} className={`run-tab ${selected === tab ? "run-tab-active" : ""}`} onClick={() => set(tab)}>{icon}<span>{label}</span>{count !== undefined && count > 0 && <small>{count}</small>}</button>;
 }
 
-function OverviewPanel({ run, selectedStage, onSelectStage, onIntervene, busy }: { run: RunSnapshot; selectedStage: StageKey | null; onSelectStage: (key: StageKey) => void; onIntervene: (instruction: string, restartFrom?: RestartFrom, maxTokens?: number) => void; busy: boolean }) {
-  const stageRows = STAGE_ORDER.map((stage, index) => {
-    const actual = run.stages.find((entry) => entry.key === stage.key);
-    return { ...stage, ...(actual ?? {}), index } as RunStage & { index: number };
-  });
-  const activeStage = run.stages.find((stage) => stage.key === run.current_stage) ?? run.stages.find((stage) => stage.status === "running" || stage.status === "waiting_for_user");
-  const selected = selectedStage ?? activeStage?.key ?? "brief";
-  const detailStage = stageRows.find((stage) => stage.key === selected) ?? stageRows[0];
-  return (
-    <>
-      <div className="overview-layout">
-        <section className="stage-panel" aria-labelledby="stage-heading">
-          <div className="panel-heading">
-            <div><div className="section-kicker">WORKFLOW</div><h2 id="stage-heading">研究阶段</h2></div>
-            <span className="stage-total">{run.stages.filter((stage) => stage.status === "completed").length}<i> / </i>{run.stages.length || 8}</span>
-          </div>
-          <div className="stage-list">
-            {stageRows.map((stage, index) => {
-              const Icon = STAGE_ICONS[stage.key];
-              return (
-                <button key={stage.key} className={`stage-row ${stage.status === "running" ? "stage-row-running" : ""} ${stage.status === "waiting_for_user" ? "stage-row-waiting" : ""} ${selected === stage.key ? "stage-row-selected" : ""}`} onClick={() => onSelectStage(stage.key)}>
-                  <span className={`stage-node node-${stage.status}`}>
-                    {stage.status === "completed" ? <Check size={14} /> : stage.status === "running" ? <LoaderCircle size={14} className="spin" /> : <Icon size={14} />}
-                  </span>
-                  <span className="stage-row-copy"><strong>{stage.title}</strong><small>{stage.detail || STAGE_COPY[stage.key]}</small></span>
-                  <span className={`stage-state state-${stage.status}`}>{stageStatusLabel(stage.status)}</span>
-                  {index < stageRows.length - 1 && <span className={`stage-connector ${stage.status === "completed" ? "connector-complete" : ""}`} />}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="stage-detail-panel" aria-live="polite">
-          <div className="detail-panel-top">
-            <div>
-              <div className="section-kicker">{detailStage?.key.toUpperCase()} · STAGE {String((detailStage?.index ?? 0) + 1).padStart(2, "0")}</div>
-              <h2>{detailStage?.title ?? "研究阶段"}</h2>
-            </div>
-            <StageStatusBadge status={detailStage?.status ?? "pending"} />
-          </div>
-          <StageContents run={run} stage={selected} />
-          {detailStage?.detail && <div className="stage-detail-note">{detailStage.detail}</div>}
-          <div className="stage-detail-footer">
-            <span><span className="revision-dot" />当前修订 {run.active_revision}</span>
-            {selected !== "brief" && <button onClick={() => onSelectStage(previousStage(selected))} className="inline-action"><ArrowLeft size={14} />上一阶段</button>}
-            {selected !== "export" && <button onClick={() => onSelectStage(nextStage(selected))} className="inline-action">下一阶段<ArrowRight size={14} /></button>}
-          </div>
-        </section>
-      </div>
-      <InterventionForm run={run} busy={busy} onSubmit={onIntervene} />
-      <InterventionHistory run={run} />
-      <EventLog events={run.events} />
-    </>
-  );
+function OverviewPanel({ run, catalog, selectedStage, onSelectStage, onIntervene, busy }: { run: RunSnapshot; catalog: WorkflowCatalog | null; selectedStage: StageKey | null; onSelectStage: (key: StageKey) => void; onIntervene: (instruction: string, restartFrom?: RestartFrom, maxTokens?: number) => Promise<boolean>; busy: boolean }) {
+  const activeKey = selectedStage ?? run.pending_approval?.stage ?? run.current_stage ?? run.stages[0]?.key;
+  const detailStage = run.stages.find((stage) => stage.key === activeKey) ?? run.stages[0];
+  const groups = catalog?.workflow_version === run.workflow_version
+    ? catalog.phases.map((phase) => ({ ...phase, stages: run.stages.filter((stage) => stage.phase === phase.key) }))
+    : [{ key: "history", title: run.workflow_version === "legacy-8-v1" ? "历史研究流程" : "研究流程", stages: run.stages }];
+  const index = run.stages.findIndex((stage) => stage.key === detailStage?.key);
+  return <>
+    <div className="overview-layout workflow-overview">
+      <section className="stage-panel" aria-labelledby="stage-heading"><div className="panel-heading"><div><div className="section-kicker">研究流程</div><h2 id="stage-heading">研究阶段</h2></div><span className="stage-total">{run.stages.filter((stage) => stage.status === "completed").length}<i> / </i>{run.stages.length}</span></div>
+        {groups.map((phase) => <details className="workflow-phase" key={phase.key} open={phase.stages.some((stage) => stage.key === detailStage?.key)}><summary><h3>{phase.title}</h3><span>{phase.stages.filter((stage) => stage.status === "completed").length} / {phase.stages.length}</span></summary><div className="stage-list">{phase.stages.map((stage) => <button key={stage.key} className={`stage-row stage-row-${stage.status} ${detailStage?.key === stage.key ? "stage-row-selected" : ""}`} aria-pressed={detailStage?.key === stage.key} onClick={() => onSelectStage(stage.key)}>
+          <span className={`stage-node node-${stage.status}`}>{stage.status === "completed" ? <Check size={14} /> : stage.status === "running" ? <LoaderCircle size={14} className="spin" /> : <span>{stage.order ?? run.stages.indexOf(stage) + 1}</span>}</span>
+          <span className="stage-row-copy"><strong>{stage.title}</strong><small>{stage.detail || catalog?.stages.find((entry) => entry.key === stage.key)?.description}</small></span><span className={`stage-state state-${stage.status}`}>{stageStatusLabel(stage.status)}</span>
+        </button>)}</div></details>)}
+      </section>
+      <section className="stage-detail-panel" aria-live="polite"><div className="detail-panel-top"><div><div className="section-kicker">阶段 {detailStage?.order ?? index + 1} · 修订 {detailStage?.result_revision ?? run.active_revision}</div><h2>{detailStage?.title ?? "研究阶段"}</h2></div><StageStatusBadge status={detailStage?.status ?? "pending"} /></div>
+        {detailStage?.report ? <StageReportView report={detailStage.report} run={run} /> : detailStage ? <StageContents run={run} stage={detailStage.key} /> : <StageEmpty text="阶段信息尚未载入。" />}
+        {detailStage?.detail && <div className="stage-detail-note">{detailStage.detail}</div>}
+        <div className="stage-detail-footer"><span>结果以已保存的阶段汇报为准</span>{index > 0 && <button onClick={() => onSelectStage(run.stages[index - 1]!.key)} className="inline-action"><ArrowLeft size={14} />上一阶段</button>}{index < run.stages.length - 1 && <button onClick={() => onSelectStage(run.stages[index + 1]!.key)} className="inline-action">下一阶段<ArrowRight size={14} /></button>}</div>
+      </section>
+    </div>
+    {run.available_actions.includes("intervene") && <InterventionForm run={run} busy={busy} onSubmit={onIntervene} />}
+    <InterventionHistory run={run} />
+  </>;
 }
 
 function StageContents({ run, stage }: { run: RunSnapshot; stage: StageKey }) {
@@ -757,6 +695,7 @@ function StageContents({ run, stage }: { run: RunSnapshot; stage: StageKey }) {
     case "writing": return run.paper_markdown ? <div className="mini-paper markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{run.paper_markdown.slice(0, 1700)}</ReactMarkdown>{run.paper_markdown.length > 1700 && <span className="content-truncated">预览已截取，查看完整论文 <ArrowRight size={13} /></span>}</div> : <StageEmpty text="论文草稿将在写作阶段生成。" />;
     case "review": return <StageObject value={run.review} empty="证据核查将在论文生成后开始。" />;
     case "export": return <ArtifactPreview artifacts={run.artifacts} />;
+    default: return <StageEmpty text="本阶段完成后，会显示完整汇报、检查结果与相关文件。" />;
   }
 }
 
@@ -823,18 +762,20 @@ function ExperimentSnapshot({ run }: { run: RunSnapshot }) {
   );
 }
 
-function InterventionForm({ run, busy, onSubmit }: { run: RunSnapshot; busy: boolean; onSubmit: (instruction: string, restartFrom?: RestartFrom, maxTokens?: number) => void }) {
+function InterventionForm({ run, busy, onSubmit }: { run: RunSnapshot; busy: boolean; onSubmit: (instruction: string, restartFrom?: RestartFrom, maxTokens?: number) => Promise<boolean> }) {
   const [instruction, setInstruction] = useState("");
-  const [restartFrom, setRestartFrom] = useState<RestartFrom>(run.status === "failed" ? "writing" : "plan");
+  const [restartFrom, setRestartFrom] = useState<RestartFrom>(run.current_stage ?? run.stages[0]?.key ?? "");
   const [tokenBudget, setTokenBudget] = useState("");
   const [expanded, setExpanded] = useState(run.status === "failed");
   useEffect(() => {
-    setRestartFrom(run.status === "failed" ? "writing" : "plan");
+    setRestartFrom(run.current_stage ?? run.stages[0]?.key ?? "");
     setTokenBudget("");
     setExpanded(run.status === "failed");
   }, [run.id, run.status]);
   const unsupportedScope = run.error?.code === "unsupported_research_scope" && !run.error.recoverable;
-  const canIntervene = run.status !== "cancelled" && !unsupportedScope;
+  const canIntervene = run.available_actions.includes("intervene");
+  const selectedRestart = run.stages.find((stage) => stage.key === restartFrom);
+  const effectiveRestart = run.stages.find((stage) => stage.key === selectedRestart?.feedback_restart);
   const startsRevision = run.status === "completed" || run.status === "failed";
   const requeuesRevision = startsRevision || run.status === "paused" || run.status === "queued";
   const requestedTokenBudget = tokenBudget.trim() ? Number(tokenBudget) : null;
@@ -848,10 +789,10 @@ function InterventionForm({ run, busy, onSubmit }: { run: RunSnapshot; busy: boo
     ? "已取消的研究无法创建新修订。"
     : unsupportedScope
       ? "所选数据集无法验证该主题。请返回工作台，选择受支持的课题并创建新研究。"
-    : run.status === "failed" && restartFrom === "writing"
-      ? "可选提高 token 上限，并仅重新执行论文撰写。"
+    : run.status === "failed"
+      ? "可选提高 Token 上限，再重新执行受影响的阶段。"
     : requeuesRevision
-      ? "提交后会从所选阶段创建新修订并重新排队，旧版本的成果会保留。"
+      ? "提交后会创建新修订并重新执行受影响的阶段，旧版本的成果会保留。"
       : "补充约束或修改计划，系统会记录影响范围并更新后续产物。";
   const placeholder = run.status === "cancelled"
     ? "已取消的研究不能修订。"
@@ -865,8 +806,7 @@ function InterventionForm({ run, busy, onSubmit }: { run: RunSnapshot; busy: boo
   const submit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!instruction.trim() || invalidTokenBudget) return;
-    onSubmit(instruction.trim(), restartFrom, requestedTokenBudget ?? undefined);
-    setInstruction("");
+    void onSubmit(instruction.trim(), restartFrom, requestedTokenBudget ?? undefined).then((success) => { if (success) setInstruction(""); });
   };
   return (
     <section className={`intervention-panel ${expanded ? "intervention-expanded" : ""}`} aria-labelledby="intervention-heading">
@@ -877,7 +817,8 @@ function InterventionForm({ run, busy, onSubmit }: { run: RunSnapshot; busy: boo
           <textarea value={instruction} onChange={(event) => setInstruction(event.target.value)} onFocus={() => setExpanded(true)} placeholder={placeholder} disabled={!canIntervene || busy} rows={expanded ? 3 : 2} />
           <button className="primary-button intervention-submit" type="submit" disabled={!instruction.trim() || !canIntervene || busy || invalidTokenBudget} title="提交研究意见">{busy ? <LoaderCircle className="spin" size={16} /> : <Send size={16} />}<span>提交意见</span></button>
         </div>
-        {expanded && <div className="intervention-options"><div className="intervention-option-controls"><label className="restart-select"><span>从阶段重新执行</span><select value={restartFrom} onChange={(event) => setRestartFrom(event.target.value as RestartFrom)} disabled={!canIntervene || busy}><option value="plan">研究设计（默认）</option><option value="literature">文献调研</option><option value="writing">论文撰写</option></select><ChevronDown size={13} /></label>{run.status === "failed" && !unsupportedScope && restartFrom === "writing" && <label className="intervention-token-budget"><span>新 Token 上限 <small>可选</small></span><input type="number" min={run.budgets.max_tokens + 1} max={MAX_TOKEN_BUDGET} step={1} value={tokenBudget} onChange={(event) => setTokenBudget(event.target.value)} placeholder="输入更高的上限" disabled={busy} aria-invalid={invalidTokenBudget} /><small className="token-budget-help">当前 {run.budgets.max_tokens.toLocaleString()}；留空则沿用当前上限，最高 {MAX_TOKEN_BUDGET.toLocaleString()}。</small>{invalidTokenBudget && <small className="token-budget-error" role="alert">新上限需高于当前预算且不超过 {MAX_TOKEN_BUDGET.toLocaleString()}。</small>}</label>}</div><span className="intervention-hint"><span className="tiny-lock" />{requeuesRevision ? "新修订会保留已生成的旧版本产物。" : "意见将在安全节点应用，不会覆盖已保存的旧修订。"}</span></div>}
+        {expanded && <div className="intervention-options"><div className="intervention-option-controls"><label className="restart-select"><span>从阶段重新执行</span><select value={restartFrom} onChange={(event) => setRestartFrom(event.target.value as RestartFrom)} disabled={!canIntervene || busy}>{run.stages.map((stage) => <option key={stage.key} value={stage.key}>{stage.title}</option>)}</select><ChevronDown size={13} /></label>{run.status === "failed" && !unsupportedScope && <label className="intervention-token-budget"><span>新 Token 上限 <small>可选</small></span><input type="number" min={run.budgets.max_tokens + 1} max={MAX_TOKEN_BUDGET} step={1} value={tokenBudget} onChange={(event) => setTokenBudget(event.target.value)} placeholder="输入更高的上限" disabled={busy} aria-invalid={invalidTokenBudget} /><small className="token-budget-help">当前 {run.budgets.max_tokens.toLocaleString()}；留空则沿用当前上限，最高 {MAX_TOKEN_BUDGET.toLocaleString()}。</small>{invalidTokenBudget && <small className="token-budget-error" role="alert">新上限需高于当前预算且不超过 {MAX_TOKEN_BUDGET.toLocaleString()}。</small>}</label>}</div><span className="intervention-hint"><span className="tiny-lock" />{requeuesRevision ? "新修订会保留已生成的旧版本产物。" : "意见将在安全节点应用，不会覆盖已保存的旧修订。"}</span></div>}
+        {effectiveRestart && effectiveRestart.key !== restartFrom && <p className="intervention-footnote">此环节的修改将从「{effectiveRestart.title}」重新执行，重新编译并验证论文；手动模式下需要再次确认受影响阶段。</p>}
         {!expanded && <div className="intervention-footnote"><span className="tiny-lock" />{canIntervene ? requeuesRevision ? "提交后会创建新修订并重新排队。" : "研究运行期间的意见会在安全节点应用。" : unsupportedScope ? "当前研究范围不受支持，请返回工作台创建新研究。" : "已取消的研究不能继续修订。"}</div>}
       </form>
     </section>
@@ -898,12 +839,12 @@ function InterventionHistory({ run }: { run: RunSnapshot }) {
           const restartLabel = restartStage === "human_response"
             ? "人工确认回复"
             : isStageKey(restartStage)
-              ? `从${stageTitle(restartStage)}重跑`
+              ? `从${stageTitle(restartStage, run)}重跑`
               : "阶段未标注";
           const effectiveAt = typeof intervention.effective_at === "string" && intervention.effective_at.trim()
             ? intervention.effective_at.trim()
             : null;
-          const effectiveStage = effectiveAt ? interventionStageLabel(effectiveAt) : null;
+          const effectiveStage = effectiveAt ? interventionStageLabel(effectiveAt, run) : null;
           const stateLabel = effectiveAt
             ? `已生效${effectiveStage ? ` · ${effectiveStage}` : ""}`
             : runEnded ? "未到达应用节点" : "等待安全节点";
@@ -925,7 +866,7 @@ function InterventionHistory({ run }: { run: RunSnapshot }) {
   );
 }
 
-function EventLog({ events }: { events: ResearchEvent[] }) {
+function EventLog({ events, stages }: { events: ResearchEvent[]; stages: RunSnapshot["stages"] }) {
   const [expanded, setExpanded] = useState(false);
   const visible = [...events].sort((a, b) => b.seq - a.seq).slice(0, expanded ? 30 : 4);
   return (
@@ -933,20 +874,22 @@ function EventLog({ events }: { events: ResearchEvent[] }) {
       <button className="event-log-heading" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
         <span className="event-log-icon"><Activity size={15} /></span><strong>执行记录</strong><span className="event-count">{events.length}</span><ChevronDown size={15} className={expanded ? "rotate-up" : ""} />
       </button>
-      {visible.length ? <div className="event-items">{visible.map((event) => <EventRow key={`${event.revision_id}-${event.seq}`} event={event} />)}</div> : <p className="events-empty">工作流事件将在运行后出现在这里。</p>}
+      {visible.length ? <div className="event-items">{visible.map((event) => <EventRow key={`${event.revision_id}-${event.seq}`} event={event} stages={stages} />)}</div> : <p className="events-empty">工作流事件将在运行后出现在这里。</p>}
     </section>
   );
 }
 
-function EventRow({ event }: { event: ResearchEvent }) {
-  const description = eventDescription(event);
-  return <div className="event-row"><span className="event-time">{formatTime(event.timestamp)}</span><span className={`event-kind kind-${event.kind}`}>{eventLabel(event)}</span><p>{description}</p><span className="event-seq">#{event.seq}</span></div>;
+function EventRow({ event, stages }: { event: ResearchEvent; stages: RunSnapshot["stages"] }) {
+  const description = eventDescription(event, stages);
+  return <div className="event-row"><span className="event-time">{formatTime(event.timestamp)}</span><span className={`event-kind kind-${event.kind}`}>{eventLabel(event, stages)}</span><p>{description}</p><span className="event-seq">#{event.seq}</span></div>;
 }
 
-function SourcesPanel({ sources }: { sources: RunSnapshot["sources"] }) {
+function SourcesPanel({ run }: { run: RunSnapshot }) {
+  if (run.workflow_version !== "legacy-8-v1") return <WorkflowReportsPanel run={run} phases={["literature", "hypothesis"]} title="文献来源" description="检索、筛选、知识提取与证据综合的汇报和原始来源文件。引用支持范围以实际查阅的摘要或全文为准。" icon={<BookOpen size={22} />} />;
+  const sources = run.sources;
   return (
     <section className="content-section source-section">
-      <div className="section-heading-row content-heading"><div><div className="section-kicker">LITERATURE EVIDENCE</div><h2>文献来源</h2><p>来源记录与其可用文本范围分别标注，摘要不代表全文证据。</p></div><span className="subtle-count">{sources.length} 条记录</span></div>
+      <div className="section-heading-row content-heading"><div><div className="section-kicker">文献证据</div><h2>文献来源</h2><p>来源记录与其可用文本范围分别标注，摘要不代表全文证据。</p></div><span className="subtle-count">{sources.length} 条记录</span></div>
       {sources.length ? <div className="source-grid">{sources.map((source) => <SourceCard source={source} key={source.id} />)}</div> : <LargeEmpty icon={<BookOpen size={20} />} title="还没有文献来源" description="文献条目会在检索阶段完成后展示，未核实的候选来源会明确标注。" />}
     </section>
   );
@@ -960,7 +903,7 @@ function SourceCard({ source }: { source: RunSnapshot["sources"][number] }) {
       <h3>{source.title || "未命名来源"}</h3>
       <div className="source-meta">{source.authors?.slice(0, 3).join(", ") || "作者信息缺失"}{source.authors?.length > 3 ? " 等" : ""}{source.year ? ` · ${source.year}` : ""}</div>
       {source.abstract ? <p className="source-abstract">{source.abstract}</p> : <p className="source-abstract muted">没有可用摘要。</p>}
-      <div className="source-card-footer"><span><BookOpen size={13} />{source.available_text_scope || "文本范围未知"}</span>{url && <a href={url} target="_blank" rel="noreferrer">查看来源 <ArrowRight size={13} /></a>}</div>
+      <div className="source-card-footer"><span><BookOpen size={13} />{{ metadata: "书目信息", abstract: "已查阅摘要", full_text: "已查阅全文", fulltext: "已查阅全文", fulltext_excerpt: "已查阅全文片段" }[source.available_text_scope] || "查阅范围见来源记录"}</span>{url && <a href={url} target="_blank" rel="noreferrer">查看来源 <ArrowRight size={13} /></a>}</div>
       {source.doi && <div className="source-doi">DOI <span>{source.doi}</span></div>}
     </article>
   );
@@ -971,6 +914,7 @@ function SourceCompactList({ sources }: { sources: RunSnapshot["sources"] }) {
 }
 
 function ExperimentPanel({ run }: { run: RunSnapshot }) {
+  if (run.workflow_version !== "legacy-8-v1") return <GeneratedExperimentPanel run={run} />;
   const experiment = asRecord(run.experiments);
   const summary = objectRows(experiment?.summary);
   const figures = run.artifacts.filter((artifact) => artifact.kind === "figure" && artifact.state === "valid");
@@ -978,7 +922,7 @@ function ExperimentPanel({ run }: { run: RunSnapshot }) {
   const conditionFailures = objectRows(experiment?.condition_failures);
   return (
     <section className="content-section experiment-section">
-      <div className="section-heading-row content-heading"><div><div className="section-kicker">MEASURED RESULTS</div><h2>实验结果</h2><p>表格展示按随机种子汇总的均值与标准差；完整逐次测量保留在原始实验记录中。</p></div><span className="subtle-count">{experiment ? experimentStatusLabel(experiment.status) : run.current_stage === "experiment" ? "实验进行中" : "等待实验"}</span></div>
+      <div className="section-heading-row content-heading"><div><div className="section-kicker">实验测量</div><h2>实验结果</h2><p>表格展示按随机种子汇总的均值与标准差；完整逐次测量保留在原始实验记录中。</p></div><span className="subtle-count">{experiment ? experimentStatusLabel(experiment.status) : run.current_stage === "experiment" ? "实验进行中" : "等待实验"}</span></div>
       {experiment ? (
         <>
           <ExperimentDigest experiment={experiment} datasetId={run.dataset} />
@@ -995,6 +939,20 @@ function ExperimentPanel({ run }: { run: RunSnapshot }) {
       ) : <LargeEmpty icon={<FlaskConical size={20} />} title="实验尚未执行" description="实验计划获批后会在本机 CPU 上运行，结果会带有随机种子、指标和运行时间。" />}
     </section>
   );
+}
+
+function GeneratedExperimentPanel({ run }: { run: RunSnapshot }) {
+  return <WorkflowReportsPanel run={run} phases={["experiment_design", "experiment_execution", "analysis"]} title="实验结果" description="实验设计、代码、资源规划、实际运行、迭代改进与分析的完整汇报。测量、协议和代码文件附在对应汇报中。" icon={<FlaskConical size={22} />} />;
+}
+
+function WorkflowReportsPanel({ run, phases, title, description, icon }: { run: RunSnapshot; phases: string[]; title: string; description: string; icon: React.ReactNode }) {
+  const stages = run.stages.filter((stage) => phases.includes(stage.phase ?? ""));
+  const saved = stages.filter((stage) => stage.report);
+  const visible = stages.filter((stage) => stage.report || stage.status !== "pending");
+  const latestReport = saved.at(-1)?.key;
+  return <section className="content-section workflow-reports-section"><div className="section-heading-row content-heading"><div><div className="section-kicker">阶段汇报与研究文件</div><h2>{title}</h2><p>{description}</p></div><span className="subtle-count">{saved.length} 份已保存汇报</span></div>
+    {visible.length ? visible.map((stage) => <details className="experiment-report" key={stage.key} open={stage.key === run.current_stage || stage.key === latestReport}><summary>{stage.title}<StageStatusBadge status={stage.status} /></summary>{stage.report ? <StageReportView report={stage.report} run={run} /> : <p className="report-muted">{stage.detail || "本阶段状态已更新，汇报和文件会在后端登记完成后显示。"}</p>}</details>) : <LargeEmpty icon={icon} title="相关阶段汇报尚未登记" description="这里会显示已保存的研究汇报及对应文件。当前进度可在研究进度中查看。" />}
+  </section>;
 }
 
 function ExperimentDigest({ experiment, datasetId }: { experiment: Record<string, unknown>; datasetId: string }) {
@@ -1069,47 +1027,17 @@ function ExperimentRecordsLink({ artifact }: { artifact: ArtifactRecord | undefi
 
 function PaperPanel({ run }: { run: RunSnapshot }) {
   const paper = run.paper_markdown;
-  const paperArtifact = run.artifacts.find((artifact) => artifact.kind === "paper_markdown" && artifact.state === "valid");
-  return (
-    <section className="content-section paper-section">
-      <div className="section-heading-row content-heading"><div><div className="section-kicker">MANUSCRIPT</div><h2>论文预览</h2><p>正文中的结果和图表来自本次运行保存的分析产物。</p></div>{paperArtifact && <a className="secondary-button download-compact" href={safeArtifactPath(paperArtifact)} download><ArrowDownToLine size={15} />下载 Markdown</a>}</div>
-      {paper ? <article className="paper-preview markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: ({ src, alt }) => {
-        const artifact = findFigureArtifact(src, run.artifacts);
-        return artifact ? <img src={safeArtifactPath(artifact)} alt={alt ?? artifact.name} loading="lazy" /> : <span className="missing-inline-image">图表文件尚未关联到当前研究产物。</span>;
-      } }}>{paper}</ReactMarkdown></article> : <LargeEmpty icon={<FileText size={20} />} title="论文还未生成" description="写作阶段会依据已保存的文献、实验和分析结果生成论文草稿。" />}
-    </section>
-  );
+  return <PaperDelivery run={run} legacyPaper={paper ? <details className="legacy-manuscript" open><summary>历史文本版本</summary><article className="paper-preview markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: ({ src, alt }) => { const artifact = findFigureArtifact(src, run.artifacts); return artifact ? <img src={safeArtifactPath(artifact)} alt={alt ?? artifact.name} loading="lazy" /> : <span>该图表未关联到历史文件。</span>; } }}>{paper}</ReactMarkdown></article></details> : undefined} />;
 }
 
 function ArtifactsPanel({ run }: { run: RunSnapshot }) {
-  const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const downloadBundle = async () => {
-    setExporting(true);
-    setError(null);
-    try {
-      const blob = await api.exportRun(run.id);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `researchpilot-${run.id}.zip`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "导出研究成果失败。 ");
-    } finally {
-      setExporting(false);
-    }
-  };
-  const artifacts = run.artifacts;
-  const valid = artifacts.filter((artifact) => artifact.state === "valid");
-  return (
-    <section className="content-section artifacts-section">
-      <div className="section-heading-row content-heading"><div><div className="section-kicker">RESEARCH DELIVERABLES</div><h2>成果文件</h2><p>文件按修订保留。过期产物仍可查看，但不会混入有效导出包。</p></div><button className="primary-button small-primary" onClick={() => void downloadBundle()} disabled={!valid.length || exporting}>{exporting ? <LoaderCircle className="spin" size={15} /> : <ArrowDownToLine size={15} />}导出成果包</button></div>
-      {error && <div className="inline-error" role="alert">{error}</div>}
-      {artifacts.length ? <div className="artifact-list">{artifacts.map((artifact) => <ArtifactRow artifact={artifact} key={artifact.id} />)}</div> : <LargeEmpty icon={<FolderOpen size={20} />} title="暂无成果文件" description="阶段完成后生成的论文、图表、实验代码与配置会列在这里。" />}
-    </section>
-  );
+  const [filter, setFilter] = useState("all");
+  const artifacts = run.artifacts.filter((artifact) => filter === "all" || artifact.stage === filter);
+  return <section className="content-section artifacts-section"><div className="section-heading-row content-heading"><div><div className="section-kicker">过程与历史</div><h2>研究记录与历史文件</h2><p>包含阶段中间文件、旧修订与检查记录。正式论文请前往论文预览或最终成果。</p></div>{run.workflow_version === "legacy-8-v1" && <ExportButton run={run} />}</div>
+    <label className="history-filter">按阶段查看<select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">全部阶段</option>{run.stages.map((stage) => <option key={stage.key} value={stage.key}>{stage.title}</option>)}</select></label>
+    {artifacts.length ? <div className="artifact-list">{artifacts.map((artifact) => <ArtifactRow artifact={artifact} key={artifact.id} title={stageTitle(artifact.stage, run)} />)}</div> : <LargeEmpty icon={<FolderOpen size={20} />} title="暂无过程文件" description="阶段执行后，已登记的文件会显示在这里。" />}
+    <InterventionHistory run={run} /><EventLog events={run.events} stages={run.stages} />
+  </section>;
 }
 
 function ArtifactPreview({ artifacts }: { artifacts: ArtifactRecord[] }) {
@@ -1118,12 +1046,12 @@ function ArtifactPreview({ artifacts }: { artifacts: ArtifactRecord[] }) {
   return <div className="artifact-preview-list">{useful.map((artifact) => <a href={safeArtifactPath(artifact)} className="artifact-preview-item" key={artifact.id}><ArtifactIcon kind={artifact.kind} /><span>{artifact.name}</span><ArrowDownToLine size={14} /></a>)}</div>;
 }
 
-function ArtifactRow({ artifact }: { artifact: ArtifactRecord }) {
+function ArtifactRow({ artifact, title }: { artifact: ArtifactRecord; title: string }) {
   const isFigure = artifact.kind === "figure";
   return (
     <div className={`artifact-row artifact-${artifact.state}`}>
       <span className="artifact-icon"><ArtifactIcon kind={artifact.kind} /></span>
-      <div className="artifact-main"><strong>{artifact.name}</strong><span>{kindLabel(artifact.kind)} <i /> {stageTitle(artifact.stage)} <i /> 修订 {artifact.revision_id}</span></div>
+      <div className="artifact-main"><strong>{artifact.name}</strong><span>{kindLabel(artifact.kind)} <i /> {title} <i /> 修订 {artifact.revision_id}</span></div>
       <span className={`artifact-state artifact-state-${artifact.state}`}>{artifact.state === "valid" ? "有效" : artifact.state === "stale" ? "已过期" : "生成失败"}</span>
       {artifact.state !== "failed" && <a className="artifact-download icon-button" href={safeArtifactPath(artifact)} download title={`下载 ${artifact.name}`} aria-label={`下载 ${artifact.name}`}><ArrowDownToLine size={16} /></a>}
       {isFigure && <span className="artifact-figure-marker" aria-label="图表文件"><Activity size={12} /></span>}
@@ -1184,6 +1112,7 @@ function numberValues(value: unknown): number[] {
 
 function datasetLabel(dataset: Record<string, unknown> | null, datasetId: string) {
   const id = typeof dataset?.id === "string" ? dataset.id : datasetId;
+  if (id === "auto") return "按课题设计数据与实验";
   if (id === "wine") return "Wine 葡萄酒识别数据集";
   if (id === "digits") return "Digits 手写数字数据集";
   if (id === "upload" || datasetId.startsWith("upload:")) return "用户上传数据集";
@@ -1277,11 +1206,7 @@ function safeExternalUrl(value: string | null | undefined) {
   }
 }
 
-function safeArtifactPath(artifact: ArtifactRecord) {
-  const path = artifact.download_url;
-  if (path.startsWith("/api/artifacts/")) return path;
-  return `/api/artifacts/${encodeURIComponent(artifact.id)}`;
-}
+function safeArtifactPath(artifact: ArtifactRecord) { return resolveApiUrl(artifact.download_url); }
 
 function findFigureArtifact(source: string | undefined, artifacts: ArtifactRecord[]) {
   if (!source) return undefined;
@@ -1329,18 +1254,8 @@ function stageStatusLabel(status: StageStatus) {
   return labels[status] ?? status;
 }
 
-function stageTitle(stage: StageKey) {
-  return STAGE_ORDER.find((item) => item.key === stage)?.title ?? stage;
-}
-
-function previousStage(stage: StageKey): StageKey {
-  const index = STAGE_ORDER.findIndex((item) => item.key === stage);
-  return STAGE_ORDER[Math.max(0, index - 1)]?.key ?? stage;
-}
-
-function nextStage(stage: StageKey): StageKey {
-  const index = STAGE_ORDER.findIndex((item) => item.key === stage);
-  return STAGE_ORDER[Math.min(STAGE_ORDER.length - 1, index + 1)]?.key ?? stage;
+function stageTitle(stage: StageKey, run?: Pick<RunSnapshot, "stages">) {
+  return run?.stages.find((item) => item.key === stage)?.title ?? "研究阶段";
 }
 
 function sourceStatusLabel(value: string) {
@@ -1378,8 +1293,8 @@ function displayRunTitle(run: RunSnapshot) {
   return topic.length > 100 ? `${topic.slice(0, 97).trimEnd()}…` : topic || "未命名研究";
 }
 
-function eventLabel(event: ResearchEvent) {
-  if (event.stage) return stageTitle(event.stage);
+function eventLabel(event: ResearchEvent, stages: RunSnapshot["stages"]) {
+  if (event.stage) return stageTitle(event.stage, { stages });
   const labels: Record<string, string> = {
     run_queued: "已排队",
     run_started: "研究启动",
@@ -1412,12 +1327,12 @@ function eventLabel(event: ResearchEvent) {
   return labels[event.kind] ?? "研究进度";
 }
 
-function eventDescription(event: ResearchEvent) {
+function eventDescription(event: ResearchEvent, stages: RunSnapshot["stages"]) {
   const payload = event.payload;
   const count = typeof payload.result_count === "number" ? payload.result_count : null;
   const name = typeof payload.name === "string" ? payload.name : null;
   const revision = typeof payload.revision === "number" ? payload.revision : null;
-  const restartFrom = isStageKey(payload.restart_from) ? stageTitle(payload.restart_from) : null;
+  const restartFrom = isStageKey(payload.restart_from) ? stageTitle(payload.restart_from, { stages }) : null;
   const worker = typeof payload.label === "string" ? payload.label : null;
   const workerNames: Record<string, string> = {
     research_problem_formulator: "课题梳理员",
@@ -1446,6 +1361,11 @@ function eventDescription(event: ResearchEvent) {
     case "swarmflow_human_prompt": return "研究已到达人工确认点，正在等待回复。";
     case "human_reply_sent":
     case "swarmflow_human_replied": return "已收到研究者回复，继续执行当前阶段。";
+    case "stage_report_saved": return "阶段汇报和文件已保存。";
+    case "stage_approval_required": return "请审阅本阶段结果，明确认可或提出修改。";
+    case "stage_approved": return "本次阶段结果已获认可。";
+    case "stage_changes_requested": return "修改意见已保存，本阶段将重新执行。";
+    case "publication_ready": return "论文与完整成果包已经通过最终验证。";
     case "stage_started": return "阶段开始执行。";
     case "stage_completed": return "阶段已完成。";
     case "artifact_created": return name ? `已保存成果：${name}` : "已保存阶段成果。";
@@ -1464,13 +1384,13 @@ function eventDescription(event: ResearchEvent) {
 }
 
 function isStageKey(value: unknown): value is StageKey {
-  return typeof value === "string" && STAGE_ORDER.some((stage) => stage.key === value);
+  return typeof value === "string" && value.length > 0;
 }
 
-function interventionStageLabel(value: string) {
+function interventionStageLabel(value: string, run: RunSnapshot) {
   if (value === "plan_review") return "方案确认点";
   if (value === "human_response") return "人工确认";
-  return isStageKey(value) ? `${stageTitle(value)}阶段` : null;
+  return isStageKey(value) ? `${stageTitle(value, run)}阶段` : null;
 }
 
 function formatTime(value: string) {

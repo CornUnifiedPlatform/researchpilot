@@ -22,7 +22,9 @@ async def run(args):
     phase(args["phase"])
     return await agent(
         args["prompt"],
-        schema=args["schema"],
+        # ResearchClaw roles return raw code/manuscript text. Legacy stages may
+        # still explicitly request a structured result.
+        schema=args.get("schema"),
         label=args["label"],
         phase=args["phase"],
     )
