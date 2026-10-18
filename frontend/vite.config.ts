@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   server: {
+    allowedHosts: ["researchpilot.us-sanjose2.xsms.eu.org"],
     proxy: {
       "/api": {
         target: process.env.RESEARCHPILOT_API_ORIGIN ?? "http://127.0.0.1:8000",

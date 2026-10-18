@@ -1,0 +1,110 @@
+[
+  {
+    "url": "http://127.0.0.1:8765/api/health",
+    "status_code": 200
+  },
+  {
+    "url": "http://127.0.0.1:8765/api/config/public",
+    "status_code": 200
+  },
+  {
+    "url": "http://127.0.0.1:8765/api/runs",
+    "status_code": 200,
+    "runs": [
+      {
+        "id": "81ce66e46a8b4ff4a78532adb59f4d6a",
+        "status": "cancelled"
+      },
+      {
+        "id": "c6e1f139fd20452b9a04197db5af9d96",
+        "status": "failed"
+      },
+      {
+        "id": "805a18a8cfcd464f9d4c2b51c1f64e96",
+        "status": "completed"
+      },
+      {
+        "id": "46f32c74d11144b49560f6431897acff",
+        "status": "failed"
+      }
+    ]
+  },
+  {
+    "url": "http://127.0.0.1:8765/api/runs/805a18a8cfcd464f9d4c2b51c1f64e96",
+    "status_code": 200,
+    "status": "completed",
+    "active_revision": 5
+  },
+  {
+    "url": "http://127.0.0.1:5173/api/health",
+    "status_code": 200
+  },
+  {
+    "url": "http://127.0.0.1:5173/api/config/public",
+    "status_code": 200
+  },
+  {
+    "url": "http://127.0.0.1:5173/api/runs",
+    "status_code": 200,
+    "runs": [
+      {
+        "id": "81ce66e46a8b4ff4a78532adb59f4d6a",
+        "status": "cancelled"
+      },
+      {
+        "id": "c6e1f139fd20452b9a04197db5af9d96",
+        "status": "failed"
+      },
+      {
+        "id": "805a18a8cfcd464f9d4c2b51c1f64e96",
+        "status": "completed"
+      },
+      {
+        "id": "46f32c74d11144b49560f6431897acff",
+        "status": "failed"
+      }
+    ]
+  },
+  {
+    "url": "http://127.0.0.1:5173/api/runs/805a18a8cfcd464f9d4c2b51c1f64e96",
+    "status_code": 200,
+    "status": "completed",
+    "active_revision": 5
+  },
+  {
+    "url": "https://researchpilot.us-sanjose2.xsms.eu.org/api/health",
+    "status_code": 200
+  },
+  {
+    "url": "https://researchpilot.us-sanjose2.xsms.eu.org/api/config/public",
+    "status_code": 200
+  },
+  {
+    "url": "https://researchpilot.us-sanjose2.xsms.eu.org/api/runs",
+    "status_code": 200,
+    "runs": [
+      {
+        "id": "81ce66e46a8b4ff4a78532adb59f4d6a",
+        "status": "cancelled"
+      },
+      {
+        "id": "c6e1f139fd20452b9a04197db5af9d96",
+        "status": "failed"
+      },
+      {
+        "id": "805a18a8cfcd464f9d4c2b51c1f64e96",
+        "status": "completed"
+      },
+      {
+        "id": "46f32c74d11144b49560f6431897acff",
+        "status": "failed"
+      }
+    ]
+  },
+  {
+    "url": "https://researchpilot.us-sanjose2.xsms.eu.org/api/runs/805a18a8cfcd464f9d4c2b51c1f64e96",
+    "status_code": 200,
+    "status": "completed",
+    "active_revision": 5
+  }
+]

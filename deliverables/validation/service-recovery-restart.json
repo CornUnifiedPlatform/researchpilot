@@ -1,0 +1,22 @@
+{
+  "before": {
+    "Restart": "always",
+    "MainPID": "3043826",
+    "NRestarts": "0",
+    "ActiveState": "active",
+    "UnitFileState": "enabled"
+  },
+  "after": {
+    "Restart": "always",
+    "MainPID": "3045425",
+    "NRestarts": "1",
+    "ActiveState": "active",
+    "UnitFileState": "enabled"
+  },
+  "public_health": {
+    "status": "ready",
+    "framework": "openjiuwen-swarmflow",
+    "version": "0.1.19"
+  },
+  "verified": "Systemd automatically restarted the API after SIGTERM while no research was active."
+}

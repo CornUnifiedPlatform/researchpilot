@@ -48,6 +48,8 @@ RESEARCHPILOT_API_ORIGIN=http://127.0.0.1:8765 npm --prefix frontend run dev
 uv run python scripts/run_demo.py --base-url http://127.0.0.1:8765 --model gpt-6-astra --cpu-only
 ```
 
+在当前 Linux 主机上长期运行后端时，使用 [systemd 服务配置](deploy/README.md) 设置自动重启和开机启动，避免终端会话结束后 API 停止、工作台请求返回 500。
+
 ## 运行完整演示
 
 先启动后端。下面的命令会创建真实的模型驱动研究任务、执行本机 CPU 实验、等待完成并下载快照、单项产物和成果 ZIP：

@@ -1,0 +1,20 @@
+[Unit]
+Description=ResearchPilot research API
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/root/program/huaweicompetition/1300000328
+ExecStart=/root/program/huaweicompetition/1300000328/.venv/bin/researchpilot serve --host 127.0.0.1 --port 8765
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

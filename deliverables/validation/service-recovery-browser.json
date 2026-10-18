@@ -1,0 +1,77 @@
+{
+  "run_id": "805a18a8cfcd464f9d4c2b51c1f64e96",
+  "views": [
+    {
+      "view": "overview",
+      "width": 1440,
+      "horizontal_overflow": false,
+      "images": []
+    },
+    {
+      "view": "sources",
+      "width": 1440,
+      "horizontal_overflow": false,
+      "images": []
+    },
+    {
+      "view": "results",
+      "width": 1440,
+      "horizontal_overflow": false,
+      "images": [
+        {
+          "src": "/api/artifacts/3f499116f7cf4a3da05a1e0a5b69330e",
+          "loaded": true
+        }
+      ]
+    },
+    {
+      "view": "paper",
+      "width": 1440,
+      "horizontal_overflow": false,
+      "images": [
+        {
+          "src": "/api/artifacts/fe44a5596cfe48e9909e4371ae587045",
+          "loaded": true
+        }
+      ]
+    },
+    {
+      "view": "artifacts",
+      "width": 1440,
+      "horizontal_overflow": false,
+      "images": []
+    },
+    {
+      "view": "overview",
+      "width": 390,
+      "horizontal_overflow": false
+    },
+    {
+      "view": "results",
+      "width": 390,
+      "horizontal_overflow": false
+    },
+    {
+      "view": "paper",
+      "width": 390,
+      "horizontal_overflow": false
+    },
+    {
+      "view": "artifacts",
+      "width": 390,
+      "horizontal_overflow": false
+    }
+  ],
+  "page_errors": [],
+  "http_errors": [],
+  "active_revision": 5,
+  "status": "completed",
+  "browser_zip_download": {
+    "filename": "researchpilot-805a18a8cfcd464f9d4c2b51c1f64e96.zip",
+    "failure": null
+  },
+  "browser_pdf_download": {
+    "filename": "paper.pdf",
+    "failure": null
+  }
+}
