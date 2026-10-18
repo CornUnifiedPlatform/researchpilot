@@ -1,22 +1,55 @@
 .env
 .env.*
 !.env.example
+.envrc
+.aws/
+.ssh/
+*.pem
+*.key
+
+# Local dependencies and generated build/test outputs.
 .venv/
+venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
 node_modules/
-frontend/dist/
+dist/
+build/
+
+# Live research data, uploaded datasets, and local process state.
 data/
 logs/
+*.log
+*.pid
 .tmp/
 .DS_Store
 *.sqlite3
 *.sqlite3-shm
 *.sqlite3-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 playwright-report/
 test-results/
+*.swp
+*.swo
+
+# Share Codex/Trellis project instructions; keep machine identity and sessions local.
+.codex/auth.json
+.codex/config.local.toml
+.codex/history.jsonl
+.codex/sessions/
+.codex/log/
+# Initializer task is local scaffolding, separate from the completed ResearchPilot task.
+.trellis/tasks/00-bootstrap-guidelines/
+
 # Downloaded copies and intermediate archives are retained locally; the final
 # verified bundle and its manifest are the portable, versioned delivery.
 deliverables/demo/*/artifacts/

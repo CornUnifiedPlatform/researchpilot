@@ -1,0 +1,16 @@
+{
+  "checked_at": "2026-10-18T07:40:18.314997+00:00",
+  "scope": "All reachable Git blobs and prospective working files; recursive ZIP/PPTX members and extracted PDF text.",
+  "checks": [
+    "configured credentials",
+    "common token and private-key signatures",
+    "environment files",
+    "archive CRC"
+  ],
+  "working_files_scanned": 223,
+  "payloads_scanned": 703,
+  "pdf_texts_scanned": 18,
+  "archives_scanned": 8,
+  "history_blobs_scanned": 110,
+  "findings": []
+}
