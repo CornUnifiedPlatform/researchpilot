@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { CheckCircle2, LoaderCircle, MessageSquareText, RefreshCw } from "lucide-react";
+import { CheckCircle2, LoaderCircle, RefreshCw } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import type { RunSnapshot, StageDecision } from "../api/types";
 import { StageReportView } from "./StageReport";
@@ -51,7 +51,7 @@ export function ApprovalPanel({ run, onSnapshot, onRefresh, onNotice }: {
       setPending(null);
       onSnapshot(result.run);
       const restartTitle = result.run.stages.find((item) => item.key === result.run.current_stage)?.title;
-      onNotice(result.replayed ? "上次提交已确认，未重复执行。" : decision.action === "approve" ? "已认可本次结果，研究将按流程继续。" : `修改意见已保存，${restartTitle ? `将从「${restartTitle}」重新执行` : "将更新受影响的阶段"}；新结果仍需逐步确认。`);
+      onNotice(result.replayed ? "上次提交已确认，未重复执行。" : decision.action === "approve" ? "已批准，任务继续执行。" : `修改意见已保存，${restartTitle ? `将从「${restartTitle}」重新执行` : "将更新受影响的阶段"}。`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "提交未完成。");
       // A transport/5xx failure may follow a committed command. Preserve the exact key/body.
@@ -73,21 +73,18 @@ export function ApprovalPanel({ run, onSnapshot, onRefresh, onNotice }: {
   const next = run.stages.find((item) => item.key === report?.next_stage);
   const restart = run.stages.find((item) => item.key === stage.feedback_restart);
   const revisionEffect = restart && restart.key !== stage.key
-    ? `要求修改会返回「${restart.title}」，更新受影响的内容并重新编译、验证论文；重新执行的阶段都需要再次确认。`
-    : restart
-      ? "要求修改会重新执行本阶段并更新受影响的后续成果，之后再次等待你的确认。"
-      : "要求修改会按研究流程重新执行受影响的阶段，更新后的结果需要再次确认。";
+    ? `提交修改会返回「${restart.title}」，重新编译并验证论文。` : null;
   return <section className="approval-panel" aria-labelledby="approval-heading">
-    <div className="approval-heading"><MessageSquareText size={21} /><div><span className="section-kicker">阶段汇报 · 等待你的决定</span><h2 id="approval-heading">{stage.title}</h2></div></div>
+    <div className="content-heading approval-heading"><h2 id="approval-heading">{stage.title}</h2><span className="stage-waiting">待审核</span></div>
     {matching && report ? <StageReportView report={report} run={run} /> : <p role="status">正在同步本次阶段汇报，请刷新后确认。</p>}
     {run.status === "paused" && <p className="approval-note">研究已暂停。恢复后仍需单独确认这份汇报。</p>}
     {actionable && <div className="approval-decisions">
-      <p>认可后{next ? `进入「${next.title}」` : gate.candidate_id ? "完成最终验证并交付这份论文" : "按研究流程继续"}。{revisionEffect}</p>
+      {revisionEffect && <p>{revisionEffect}</p>}
       <label htmlFor={`feedback-${gate.id}`}>修改意见</label>
-      <textarea id={`feedback-${gate.id}`} rows={3} maxLength={10000} value={instruction} onChange={(event) => setInstruction(event.target.value)} disabled={busy || Boolean(pending)} placeholder="指出需要补充的证据、调整的方法或修改的内容…" />
+      <textarea id={`feedback-${gate.id}`} rows={3} maxLength={10000} value={instruction} onChange={(event) => setInstruction(event.target.value)} disabled={busy || Boolean(pending)}  />
       <div className="approval-buttons">
-        <button className="secondary-button" disabled={busy || Boolean(pending) || conflict || !instruction.trim() || !stage.allowed_actions.includes("revise")} onClick={() => decide("revise")}><RefreshCw size={16} />提出修改并重做</button>
-        <button className="primary-button small-primary" disabled={busy || Boolean(pending) || conflict || !stage.allowed_actions.includes("approve")} onClick={() => decide("approve")}><CheckCircle2 size={16} />{gate.candidate_id && !next ? "认可并交付论文" : "认可并继续"}</button>
+        <button className="secondary-button" disabled={busy || Boolean(pending) || conflict || !instruction.trim() || !stage.allowed_actions.includes("revise")} onClick={() => decide("revise")}><RefreshCw size={16} />提交修改</button>
+        <button className="primary-button" disabled={busy || Boolean(pending) || conflict || !stage.allowed_actions.includes("approve")} onClick={() => decide("approve")}><CheckCircle2 size={16} />{gate.candidate_id && !next ? "批准并交付论文" : "批准并继续"}</button>
       </div>
     </div>}
     {pending && <div className="decision-retry" role="status"><p>{busy ? "正在确认提交结果…" : "上次提交结果尚未确认。可以重试同一次提交，避免重复审批或重复修订。"}</p><button className="secondary-button" disabled={busy} onClick={() => void submit(pending)}>{busy ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}重试上次提交</button></div>}

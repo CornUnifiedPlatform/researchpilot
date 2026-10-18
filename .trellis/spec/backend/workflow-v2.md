@@ -21,7 +21,15 @@ The configured product defaults are `gpt-5.6-terra` and `xhigh`, from
 the official `ModelRequestConfig` in both runtime paths. Default fallback models
 are empty; preserve explicitly supplied overrides and historical requested models.
 
-Each stage records validated immutable outputs and a complete report. Automatic mode records approval not required; manual mode saves an exact-result pending approval and releases the worker. Revision feedback reruns the affected stage with fresh execution/report/gate identity, invalidating dependants and current publication. Resume, reconnect and restart cannot approve. Persist pending gates across restart without model calls. Fence late results against revision/execution and durable cancellation.
+Each stage records validated immutable outputs and a complete report. Manual mode
+and selected automatic review stages save an exact-result pending approval and
+release the worker; other automatic stages record approval not required. See
+[Task settings](./task-settings.md) for mode changes and review-list persistence.
+Revision feedback reruns the affected stage with fresh execution/report/gate
+identity, invalidating dependants and current publication. Resume, reconnect,
+restart, mode changes and removing a selected review stage cannot approve a
+pending gate. Persist pending gates across restart without model calls. Fence
+late results against revision/execution and durable cancellation.
 
 Final publication requires actual PDF, resolved citations, current evidence, passed compile/layout checks, addressed major review issues and required reproduction files. Stage 22 prepares a candidate; stage 23 verifies it read-only. Repairs invalidate the candidate and return through source/writing/export. Final manual approval, candidate promotion, completed status and ordered events commit atomically; auto uses the same promotion with no approval requirement.
 

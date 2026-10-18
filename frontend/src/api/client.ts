@@ -9,6 +9,7 @@ import type {
   PublicConfig,
   ResearchEvent,
   RunSnapshot,
+  RunSettingsPatch,
 } from "./types";
 
 // VITE_API_ORIGIN is a public HTTP(S) backend origin, never a provider URL/key.
@@ -84,6 +85,7 @@ export const api = {
     dataset: string;
     mode: "auto" | "manual";
     language: "en" | "zh";
+    review_stages: string[];
     model: string;
     budgets: { max_calls: number; max_tokens: number; cpu_seconds: number };
   }) =>
@@ -113,11 +115,9 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ instruction, restart_from: restartFrom }),
     }),
-  updateTokenBudget: (id: string, maxTokens: number) =>
-    request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/budgets`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ max_tokens: maxTokens }),
+  updateSettings: (id: string, settings: RunSettingsPatch) =>
+    request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/settings`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
     }),
   artifacts: (id: string) => request<{ artifacts: ArtifactRecord[] }>(`/api/runs/${encodeURIComponent(id)}/artifacts?view=history`),
   exportRun: (id: string) => fetchBinary(`/api/runs/${encodeURIComponent(id)}/export`),

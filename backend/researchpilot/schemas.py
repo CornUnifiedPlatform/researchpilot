@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .workflow import canonical_review_stages
 
 
 class RunStatus(StrEnum):
@@ -51,12 +53,57 @@ RESTART_STAGES = ("literature", "plan", "writing")
 TERMINAL_STATUSES = {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 
+CallLimit = Annotated[int, Field(strict=True, ge=4, le=1_024)]
+TokenLimit = Annotated[int, Field(strict=True, ge=1_000, le=10_000_000)]
+CpuLimit = Annotated[int, Field(strict=True, ge=30, le=28_800)]
+ReviewStages = Annotated[list[str], AfterValidator(canonical_review_stages)]
+
+
 class BudgetInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_calls: int = Field(default=128, ge=4, le=1_024)
-    max_tokens: int = Field(default=800_000, ge=1_000, le=10_000_000)
-    cpu_seconds: int = Field(default=3_600, ge=30, le=28_800)
+    max_calls: CallLimit = 128
+    max_tokens: TokenLimit = 800_000
+    cpu_seconds: CpuLimit = 3_600
+
+
+def budget_limits() -> dict[str, dict[str, int]]:
+    return {
+        name: {"min": field["minimum"], "max": field["maximum"]}
+        for name, field in BudgetInput.model_json_schema()["properties"].items()
+    }
+
+
+class BudgetPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_calls: CallLimit | None = None
+    max_tokens: TokenLimit | None = None
+    cpu_seconds: CpuLimit | None = None
+
+    @model_validator(mode="after")
+    def require_limits(self) -> BudgetPatch:
+        if not self.model_fields_set or any(
+            getattr(self, name) is None for name in self.model_fields_set
+        ):
+            raise ValueError("budgets must include at least one integer limit; null is not allowed")
+        return self
+
+
+class RunSettingsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_settings_version: int = Field(strict=True, ge=0)
+    mode: Literal["auto", "manual"] | None = None
+    review_stages: ReviewStages | None = None
+    budgets: BudgetPatch | None = None
+
+    @model_validator(mode="after")
+    def require_settings(self) -> RunSettingsPatch:
+        fields = self.model_fields_set - {"expected_settings_version"}
+        if not fields or any(getattr(self, name) is None for name in fields):
+            raise ValueError("include at least one setting; null is not allowed")
+        return self
 
 
 class RunCreate(BaseModel):
@@ -65,6 +112,7 @@ class RunCreate(BaseModel):
     topic: str = Field(min_length=8, max_length=600)
     dataset: str = "auto"
     mode: Literal["auto", "manual", "guided"] = "auto"
+    review_stages: ReviewStages = Field(default_factory=list)
     language: Literal["en", "zh"] = "en"
     model: str | None = Field(default=None, min_length=2, max_length=120)
     budgets: BudgetInput = Field(default_factory=BudgetInput)
@@ -101,7 +149,7 @@ class RunCommand(BaseModel):
 class TokenBudgetIncrease(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_tokens: int = Field(ge=1_000, le=10_000_000)
+    max_tokens: TokenLimit
 
 
 class InterventionCreate(BaseModel):
@@ -263,6 +311,8 @@ class RunSnapshot(BaseModel):
     current_stage: str | None
     active_revision: int
     mode: Literal["auto", "manual", "guided"]
+    review_stages: list[str] = Field(default_factory=list)
+    settings_version: int = 0
     workflow_version: str = "legacy-8-v1"
     state_version: int = 0
     parent_run_id: str | None = None
@@ -334,6 +384,7 @@ class PublicConfig(BaseModel):
     fallback_models: list[str]
     datasets: list[DatasetInfo]
     default_budgets: BudgetInput
+    budget_limits: dict[str, dict[str, int]] = Field(default_factory=budget_limits)
 
 
 class UploadResult(BaseModel):

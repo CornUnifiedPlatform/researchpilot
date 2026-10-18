@@ -8,8 +8,9 @@ All routes below are relative to the API origin.
 ## Discovery and creation
 
 `GET /api/health` reports the actual openJiuwen runtime version.
-`GET /api/config/public` returns provider readiness, supported data choices, models
-and default budgets without credentials. `GET /api/workflow` returns the ordered
+`GET /api/config/public` returns provider readiness, supported data choices, models,
+default budgets and `budget_limits` (`{min,max}` for each budget field) without
+credentials. `GET /api/workflow` returns the ordered
 23-stage catalog, eight phase groups, workflow version and modes. Render this catalog
 rather than maintaining a second stage list in the frontend.
 
@@ -21,13 +22,15 @@ Content-Type: application/json
   "topic": "Compare robust regression under reproducible response contamination",
   "dataset": "auto",
   "mode": "manual",
+  "review_stages": [],
   "language": "en",
   "model": "gpt-6-astra",
   "budgets": {"max_calls": 128, "max_tokens": 800000, "cpu_seconds": 3600}
 }
 ```
 
-Returns HTTP 202 and `RunSnapshot`. `auto` proceeds without human gates; `manual`
+Returns HTTP 202 and `RunSnapshot`. `auto` proceeds until a stage in `review_stages`
+finishes, then waits for an explicit decision. The list defaults to empty. `manual`
 requires an explicit decision after every completed stage. `guided` is accepted as
 an input alias for `manual`. `dataset=auto` permits question-driven CPU studies;
 `wine`, `digits` and `upload:<id>` remain available. Upload through multipart
@@ -35,7 +38,7 @@ an input alias for `manual`. `dataset=auto` permits question-driven CPU studies;
 supports numeric classification CSVs; it is not a general data-repository API.
 
 `GET /api/runs` lists runs. `GET /api/runs/{id}` returns the full current snapshot,
-including `workflow_version`, `state_version`, `active_revision`, `stages`,
+including `workflow_version`, `state_version`, `settings_version`, `review_stages`, `active_revision`, `stages`,
 `pending_approval`, `available_actions` and `deliverables`. Reject older async
 responses for the selected run using `state_version`.
 
@@ -82,6 +85,46 @@ publication in the same transaction as completion.
 
 ## Control and recovery
 
+`PATCH /api/runs/{id}/settings` changes an existing v2 task's mode, review stages,
+and budgets. Use `settings_version` from the current snapshot as the optimistic
+edit token; ordinary progress changes `state_version` without invalidating that
+token. For example:
+
+```http
+PATCH /api/runs/{id}/settings
+Content-Type: application/json
+
+{
+  "expected_settings_version": 0,
+  "mode": "auto",
+  "review_stages": ["experiment_design", "paper_draft"],
+  "budgets": {"max_calls": 160, "max_tokens": 1000000, "cpu_seconds": 5400}
+}
+```
+
+The version and at least one settings field are required; `budgets` may patch
+one or more limits. The response is the updated `RunSnapshot`. An intervening
+settings edit returns HTTP 409 `settings_conflict`. Refresh and review the draft
+before retrying. Unknown review-stage keys or duplicates are invalid; valid lists
+are persisted in catalog order. A changed settings transaction emits
+`run_settings_updated` with `previous`, `current` and `settings_version`.
+
+Mode/review changes apply at unfinished stage boundaries. Changing mode or removing
+a review stage never approves an existing pending result. Selected review stages
+also apply to new results when a revision or repair reruns that stage. Manual mode
+retains the selected list for switching back to automatic execution.
+
+Calls are integer limits from 4 to 1,024; tokens from 1,000 to 10,000,000;
+CPU execution/compilation time is integer seconds from 30 to 28,800. Running or
+pausing tasks may raise limits. Queued, paused, waiting or failed tasks may lower
+limits only when consumed usage and unresolved reservations remain covered and
+no active execution would be undercut. Saving does not reset usage, enqueue work,
+resume a failed task or extend an already allocated subprocess timeout.
+
+Completed/cancelled tasks and legacy workflow records reject the new settings
+mutation. Existing records receive an empty review list and settings version zero
+through a compatible migration.
+
 - `POST /api/runs/{id}/pause`: request bounded interruption; saves recoverable state.
 - `POST /api/runs/{id}/resume`: resume a paused or recoverable failed run. It never
   approves a manual gate. A waiting gate returns a conflict requiring its explicit
@@ -90,14 +133,17 @@ publication in the same transaction as completion.
 - `POST /api/runs/{id}/interventions`: `{instruction, restart_from}` requests an
   explicit revision from a catalog stage.
 - `PATCH /api/runs/{id}/budgets`: `{max_tokens}` explicitly raises the token limit;
-  budgets are never silently increased.
+  this compatibility route retains its paused/failed/completed restrictions.
+  New clients use `/settings` for all three limits. Successful compatibility
+  updates also advance `settings_version`.
 - `POST /api/runs/{id}/clone`: create a linked new run with all 23 stages pending.
 
 Existing eight-stage runs use `legacy-8-v1`. They remain readable and downloadable;
 resume or intervention returns `legacy_workflow_requires_upgrade`. Clone is the
 explicit path to continue research with the new engine.
 
-Clones preserve the original hard budgets. A legacy run may therefore have a
+Clones preserve the original hard budgets and v2 review-stage selections, with a
+fresh settings version. Legacy clones start with no selected review stages. A legacy run may therefore have a
 smaller budget than a new study's defaults; review the returned limits explicitly.
 
 ## SSE

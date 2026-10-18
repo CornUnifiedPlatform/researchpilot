@@ -18,6 +18,7 @@ from .schemas import (
     Event,
     Intervention,
     RunCreate,
+    RunSettingsPatch,
     RunSnapshot,
     RunStatus,
     StageDecision,
@@ -217,6 +218,7 @@ class ResearchService:
             )
             logger.error("Research run %s failed (%s)", run_id, type(exc).__name__)
         finally:
+            self.store.release_execution(run_id, control.attempt_id)
             self._active.pop(run_id, None)
             row = self.store.get_row(run_id)
             if row and row["status"] == "queued" and not self._stopping:
@@ -350,11 +352,20 @@ class ResearchService:
             mode=old.mode,
             model=old.requested_model,
             budgets=old.budgets,
+            review_stages=old.review_stages if old.workflow_version == WORKFLOW_VERSION else [],
         )
         run = self.store.create_run(request, old.requested_model, parent_run_id=run_id)
         self.store.add_event(run.id, "run_cloned", {"parent_run_id": run_id})
         self._enqueue(run.id)
         return self.get_run(run.id)
+
+    def update_settings(self, run_id: str, patch: RunSettingsPatch) -> RunSnapshot:
+        self.get_run(run_id)
+        try:
+            self.store.update_settings(run_id, patch, active=run_id in self._active)
+        except WorkflowConflict as exc:
+            raise ServiceError(exc.code, exc.message, 409, True) from exc
+        return self.get_run(run_id)
 
     def increase_token_budget(self, run_id: str, max_tokens: int) -> RunSnapshot:
         snapshot = self.get_run(run_id)

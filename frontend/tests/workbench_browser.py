@@ -73,6 +73,11 @@ async def main():
     commands = []
     sse_cursors = []
     creation = []
+    settings_commands = []
+    fail_settings = False
+    hold_settings = False
+    settings_held = asyncio.Event()
+    settings_release = asyncio.Event()
     clone_count = 0
     fail_first = True
     hold_next = False
@@ -81,7 +86,7 @@ async def main():
     browser_errors = []
 
     async def route_api(route):
-        nonlocal state, fail_first, clone_count, hold_next
+        nonlocal state, fail_first, clone_count, hold_next, fail_settings, hold_settings
         async def fulfill(**kwargs):
             await route.fulfill(headers={"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS", "Access-Control-Allow-Headers": "Content-Type"}, **kwargs)
         request = route.request
@@ -110,7 +115,29 @@ async def main():
             await fulfill(json={"runs": [state]})
         elif path == "/api/runs" and request.method == "POST":
             creation.append(request.post_data_json)
+            state.update({key: request.post_data_json[key] for key in ["mode", "review_stages", "budgets"]})
             await fulfill(status=202, json=state)
+        elif path.endswith("/settings"):
+            command = request.post_data_json
+            settings_commands.append(command)
+            if hold_settings:
+                hold_settings = False
+                settings_held.set()
+                await settings_release.wait()
+            if fail_settings:
+                fail_settings = False
+                await fulfill(status=503, json={"error": {"code": "test_failure", "message": "测试：保存失败。", "recoverable": True}})
+            elif command["expected_settings_version"] != state["settings_version"]:
+                await fulfill(status=409, json={"error": {"code": "settings_conflict", "message": "设置已被其他操作更新。", "recoverable": True}})
+            else:
+                before_usage = copy.deepcopy(state["usage"])
+                for key in ["mode", "review_stages", "budgets"]:
+                    if key in command:
+                        state[key] = command[key]
+                state["settings_version"] += 1
+                state["state_version"] += 1
+                assert state["usage"] == before_usage
+                await fulfill(json=state)
         elif path.endswith("/clone"):
             clone_count += 1
             assert request.post_data is None
@@ -156,17 +183,124 @@ async def main():
             await fulfill(status=404, json={"error": {"message": f"Unexpected test route {path}"}})
 
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"), args=["--no-sandbox"])
-        page = await browser.new_page(viewport={"width": 1440, "height": 1000})
+        browser = await pw.chromium.launch(headless=True, executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"), args=["--no-sandbox", "--no-proxy-server"])
+        page = await browser.new_page(viewport={"width": 1440, "height": 900})
         page.on("pageerror", lambda error: browser_errors.append(str(error)))
         await page.route("**/api/**", route_api)
         base = os.environ.get("FRONTEND_TEST_ORIGIN", "http://127.0.0.1:5174")
         await page.goto(base)
+        SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+        await expect(page.locator(".task-title")).to_have_count(1)
+        await page.get_by_label("搜索任务", exact=True).fill("不存在的任务")
+        await expect(page.get_by_text("没有匹配的任务", exact=True)).to_be_visible()
+        await page.get_by_label("搜索任务", exact=True).fill("")
+        await page.get_by_label("状态", exact=True).select_option("completed")
+        await expect(page.locator(".task-title")).to_have_count(0)
+        await page.get_by_label("状态", exact=True).select_option("all")
+        await page.screenshot(path=str(SCREENSHOTS / "tasks-desktop.png"))
+        create_button = page.get_by_role("button", name="新建任务", exact=True)
+        await create_button.click()
+        await expect(page.locator("#topic-input")).to_be_focused()
+        await page.keyboard.press("Escape")
+        await expect(create_button).to_be_focused()
+        await create_button.click()
         await page.locator("#topic-input").fill("浏览器测试：有限 CPU 下的稀疏系统求解策略")
-        await page.get_by_role("radio", name="手动研究", exact=False).click()
-        await page.get_by_role("button", name="开始研究", exact=True).click()
+        await page.get_by_role("radio", name="手动", exact=True).check()
+        await page.get_by_role("checkbox", name="1. 研究主题", exact=True).check()
+        await page.get_by_role("checkbox", name="2. 问题分解", exact=True).check()
+        await page.get_by_label("模型调用上限", exact=True).fill("140")
+        await page.get_by_label("Token 上限", exact=True).fill("900000")
+        await page.get_by_label("CPU 时间上限（分钟）", exact=True).fill("60.5")
+        await page.get_by_role("button", name="创建任务", exact=True).click()
         await expect(page.locator("#approval-heading")).to_have_text("研究主题")
         assert creation[0]["dataset"] == "auto" and creation[0]["mode"] == "manual"
+        assert creation[0]["review_stages"] == ["topic_init", "problem_decompose"]
+        assert creation[0]["budgets"] == {"max_calls": 140, "max_tokens": 900000, "cpu_seconds": 3630}
+        # Quick mode changes preserve the exact pending approval.
+        gate_id = state["pending_approval"]["id"]
+        await page.get_by_label("任务运行模式", exact=True).select_option("auto")
+        await expect(page.get_by_label("任务运行模式", exact=True)).to_have_value("auto")
+        assert state["pending_approval"]["id"] == gate_id and not commands
+        await expect(page.get_by_role("button", name="批准并继续", exact=True)).to_be_enabled()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await page.get_by_label("模型调用上限", exact=True).fill("180")
+        await page.get_by_label("Token 上限", exact=True).fill("1200000")
+        await page.get_by_label("CPU 时间上限（分钟）", exact=True).fill("90.5")
+        await page.get_by_role("checkbox", name="1. 研究主题", exact=True).uncheck()
+        # Live usage/state updates do not replace drafts or cause settings conflicts.
+        state["usage"]["calls"] = 12
+        state["state_version"] += 1
+        await page.wait_for_timeout(2200)
+        await expect(page.get_by_label("模型调用上限", exact=True)).to_have_value("180")
+        await page.get_by_role("tab", name="记录", exact=True).click()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await expect(page.get_by_label("Token 上限", exact=True)).to_have_value("1200000")
+        await page.locator(".back-link").click()
+        await page.locator(".task-title").click()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await expect(page.get_by_label("CPU 时间上限（分钟）", exact=True)).to_have_value("90.5")
+        # Native integer/range validation prevents malformed requests.
+        before_settings = len(settings_commands)
+        await page.get_by_label("模型调用上限", exact=True).fill("4.5")
+        await page.get_by_role("button", name="保存设置", exact=True).click()
+        assert len(settings_commands) == before_settings
+        await page.get_by_label("模型调用上限", exact=True).fill("180")
+        fail_settings = True
+        await page.get_by_role("button", name="保存设置", exact=True).click()
+        await expect(page.get_by_role("alert")).to_contain_text("测试：保存失败")
+        await expect(page.get_by_label("Token 上限", exact=True)).to_have_value("1200000")
+        # A concurrent settings edit requires explicit reconciliation, retaining input.
+        state["settings_version"] += 1
+        state["state_version"] += 1
+        state["budgets"]["max_calls"] = 150
+        await page.get_by_role("button", name="保存设置", exact=True).click()
+        await expect(page.get_by_text("设置已被更新，你的输入已保留。", exact=True)).to_be_visible()
+        await expect(page.get_by_role("button", name="保存设置", exact=True)).to_be_disabled()
+        await expect(page.get_by_label("模型调用上限", exact=True)).to_have_value("180")
+        await page.get_by_role("button", name="保留输入并继续编辑", exact=True).click()
+        await page.get_by_role("button", name="保存设置", exact=True).click()
+        await expect(page.get_by_role("button", name="保存设置", exact=True)).to_be_disabled()
+        assert state["budgets"] == {"max_calls": 180, "max_tokens": 1200000, "cpu_seconds": 5430}
+        assert state["usage"]["calls"] == 12 and state["status"] == "waiting_for_user"
+        assert state["review_stages"] == ["problem_decompose"] and state["pending_approval"]["id"] == gate_id
+        await page.screenshot(path=str(SCREENSHOTS / "settings-desktop.png"))
+        await page.reload()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await expect(page.get_by_label("CPU 时间上限（分钟）", exact=True)).to_have_value("90.5")
+        # A successful save must clear its persisted draft even after navigation.
+        await page.get_by_label("模型调用上限", exact=True).fill("181")
+        hold_settings = True
+        await page.get_by_role("button", name="保存设置", exact=True).click()
+        await asyncio.wait_for(settings_held.wait(), 8)
+        await page.locator(".back-link").click()
+        settings_release.set()
+        await expect(page.get_by_role("status")).to_contain_text("设置已保存")
+        await page.locator(".task-title").click()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await expect(page.get_by_label("模型调用上限", exact=True)).to_have_value("181")
+        await expect(page.get_by_role("button", name="保存设置", exact=True)).to_be_disabled()
+        await page.get_by_label("关闭通知", exact=True).click()
+        # The old request must not clear input entered after revisiting the task.
+        settings_held.clear()
+        settings_release.clear()
+        await page.get_by_label("模型调用上限", exact=True).fill("182")
+        hold_settings = True
+        await page.get_by_role("button", name="保存设置", exact=True).click()
+        await asyncio.wait_for(settings_held.wait(), 8)
+        await page.locator(".back-link").click()
+        await page.locator(".task-title").click()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await page.get_by_label("模型调用上限", exact=True).fill("183")
+        settings_release.set()
+        await expect(page.get_by_role("status")).to_contain_text("设置已保存")
+        await expect(page.get_by_label("模型调用上限", exact=True)).to_have_value("183")
+        await page.reload()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await expect(page.get_by_label("模型调用上限", exact=True)).to_have_value("183")
+        await expect(page.get_by_role("button", name="保存设置", exact=True)).to_be_enabled()
+        await page.get_by_role("button", name="还原", exact=True).click()
+        await expect(page.get_by_label("模型调用上限", exact=True)).to_have_value("182")
+        await page.get_by_role("tab", name="流程", exact=True).click()
         assert await page.locator(".workflow-phase").count() == 8
         assert await page.locator(".stage-row").count() == 23
         await page.wait_for_timeout(2100)
@@ -175,7 +309,7 @@ async def main():
         SCREENSHOTS.mkdir(parents=True, exist_ok=True)
         await page.screenshot(path=str(SCREENSHOTS / "manual-desktop.png"), full_page=True)
         await page.get_by_label("修改意见", exact=True).fill("减少求解规模并补充收敛比较。")
-        await page.get_by_role("button", name="提出修改并重做", exact=True).click()
+        await page.get_by_role("button", name="提交修改", exact=True).click()
         await expect(page.get_by_role("button", name="重试上次提交")).to_be_enabled()
         await page.reload()
         await expect(page.get_by_role("button", name="重试上次提交")).to_be_enabled()
@@ -186,7 +320,7 @@ async def main():
         # Hold an older SSE-triggered snapshot, approve, then release the stale response.
         hold_next = True
         await asyncio.wait_for(held.wait(), 8)
-        await page.get_by_role("button", name="认可并继续", exact=True).click()
+        await page.get_by_role("button", name="批准并继续", exact=True).click()
         await expect(page.locator("#approval-heading")).to_have_text("问题分解")
         release.set()
         await page.wait_for_timeout(250)
@@ -199,7 +333,7 @@ async def main():
         before = len(commands)
         await page.reload()
         await page.get_by_role("button", name="恢复研究", exact=True).click()
-        await expect(page.get_by_role("button", name="认可并继续", exact=True)).to_be_enabled()
+        await expect(page.get_by_role("button", name="批准并继续", exact=True)).to_be_enabled()
         assert len(commands) == before
         # V2 literature/experiments exist in reports even with empty legacy projections.
         state = waiting(14)
@@ -213,11 +347,11 @@ async def main():
             state["artifacts"].append(artifact(filename, stage_fixture["key"]))
         assert state["sources"] == [] and state["experiments"] is None and state["plan"] is None
         await page.reload()
-        await page.get_by_role("tab", name="文献来源", exact=True).click()
+        await page.get_by_role("tab", name="文献", exact=True).click()
         await expect(page.locator(".workflow-reports-section")).to_contain_text("浏览器夹具：来源条目与查阅范围已保存。")
         await expect(page.locator(".workflow-reports-section").get_by_role("link", name="literature-fixture.json")).to_be_visible()
         assert await page.get_by_text("还没有文献来源", exact=True).count() == 0
-        await page.get_by_role("tab", name="实验结果", exact=True).click()
+        await page.get_by_role("tab", name="实验", exact=True).click()
         await page.locator(".workflow-reports-section summary").filter(has_text="实验运行").click()
         await expect(page.locator(".workflow-reports-section").get_by_role("link", name="measurements-fixture.json")).to_be_visible()
         await expect(page.locator(".workflow-reports-section")).to_contain_text("浏览器夹具：实验测量已保存。")
@@ -233,7 +367,7 @@ async def main():
         state["artifacts"] += [pdf, source]
         state["deliverables"].update(status="ready", primary_pdf=pdf, groups=[{"key": "paper", "title": "论文", "artifacts": [pdf, source]}])
         await page.reload()
-        await page.get_by_role("tab", name="最终成果", exact=True).click()
+        await page.get_by_role("tab", name="文件", exact=True).click()
         await expect(page.get_by_role("heading", name="论文 PDF", exact=True)).to_be_visible()
         assert await page.get_by_text("old-draft.md", exact=True).count() == 0
         assert await page.get_by_text("stage-note.txt", exact=True).count() == 0
@@ -241,30 +375,44 @@ async def main():
         await expect(page.locator("iframe[title='正式论文 PDF']")).to_have_attribute("src", f"{os.environ.get("FRONTEND_TEST_API_ORIGIN", base)}/api/artifacts/paper.pdf?inline=true#view=FitH&navpanes=0")
         await page.wait_for_timeout(1200)
         await page.screenshot(path=str(SCREENSHOTS / "paper-desktop.png"), full_page=True)
-        await page.get_by_role("tab", name="过程与历史", exact=True).click()
+        await page.get_by_role("tab", name="记录", exact=True).click()
         await expect(page.get_by_text("old-draft.md", exact=True)).to_be_visible()
         # A candidate is visibly a draft and cannot be downloaded as a final bundle.
         state["deliverables"]["status"] = "draft"
         await page.reload()
-        await page.get_by_role("tab", name="最终成果", exact=True).click()
+        await page.get_by_role("tab", name="文件", exact=True).click()
         await expect(page.get_by_role("button", name="下载完整成果包", exact=True)).to_be_disabled()
         await expect(page.locator(".publication-state")).to_contain_text("候选稿")
         # Backend invalidation immediately removes the current PDF, even while old files remain.
         state["deliverables"].update(status="unavailable", primary_pdf=None, groups=[])
         await page.reload()
-        await page.get_by_role("tab", name="论文预览", exact=True).click()
+        await page.get_by_role("tab", name="论文", exact=True).click()
         assert await page.locator(".pdf-viewer iframe").count() == 0
         await expect(page.get_by_role("heading", name="当前还没有可预览的 PDF", exact=True)).to_be_visible()
         # Finalization uses the same saved gate, with an explicit final delivery action.
         state = waiting(22)
         state["pending_approval"]["candidate_id"] = "candidate-browser-fixture"
         await page.reload()
-        await expect(page.get_by_role("button", name="认可并交付论文", exact=True)).to_be_enabled()
+        await expect(page.get_by_role("button", name="批准并交付论文", exact=True)).to_be_enabled()
         await expect(page.locator(".approval-decisions")).to_contain_text("返回「论文修订」")
         await page.get_by_label("修改意见", exact=True).fill("浏览器夹具：修订最终论文。")
-        await page.get_by_role("button", name="提出修改并重做", exact=True).click()
+        await page.get_by_role("button", name="提交修改", exact=True).click()
         await expect(page.locator("#approval-heading")).to_have_text("论文修订")
         await expect(page.locator(".toast")).to_contain_text("将从「论文修订」重新执行")
+        # Long content never moves the desktop service status outside the viewport.
+        state = waiting()
+        state["topic"] = "长主题验证：" + "可复现的研究任务" * 40
+        state["stages"][0]["report"]["findings"] = ["长报告布局验证。" * 20] * 35
+        for width, height in [(1440, 900), (1280, 720)]:
+            await page.set_viewport_size({"width": width, "height": height})
+            await page.reload()
+            for tab_name in ["流程", "文献", "实验", "论文", "文件", "记录", "设置"]:
+                await page.get_by_role("tab", name=tab_name, exact=True).click()
+                assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                assert await page.evaluate("document.documentElement.scrollHeight <= window.innerHeight")
+                footer = await page.locator(".sidebar .sidebar-bottom").bounding_box()
+                assert footer["y"] + footer["height"] <= height + 1
+            await page.screenshot(path=str(SCREENSHOTS / f"settings-{width}.png"))
         # Mobile layout includes complete reports and decisions without page overflow.
         state = waiting()
         await page.set_viewport_size({"width": 390, "height": 844})
@@ -272,6 +420,17 @@ async def main():
         await expect(page.locator("#approval-heading")).to_be_visible()
         assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Mobile page overflow"
         await page.screenshot(path=str(SCREENSHOTS / "manual-mobile.png"), full_page=True)
+        await page.get_by_role("button", name="打开导航", exact=True).click()
+        await expect(page.get_by_role("dialog", name="导航", exact=True)).to_be_visible()
+        await page.keyboard.press("Escape")
+        await expect(page.get_by_role("button", name="打开导航", exact=True)).to_be_focused()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        await page.screenshot(path=str(SCREENSHOTS / "settings-mobile.png"), full_page=True)
+        forbidden = ["研究工作台", "从研究问题开始", "把想法变成可追溯的实验、分析与论文", "本地 CPU 实验", "来源可追溯", "允许人工介入", "让每一步研究都有据可查", "本机服务已连接", "本地科研助手"]
+        body_text = await page.locator("body").inner_text()
+        assert not any(text in body_text for text in forbidden)
+        assert await page.evaluate("Array.from(document.querySelectorAll('button,label,select,input,p,span')).filter(e=>e.getClientRects().length).every(e=>parseFloat(getComputedStyle(e).fontSize)>=14)")
         # Legacy clone is explicit; old runs never acquire new completed stages in the UI.
         state["workflow_version"] = "legacy-8-v1"
         state["pending_approval"] = None
@@ -285,7 +444,7 @@ async def main():
         await expect(page.locator(".stage-row")).to_have_count(23)
         assert not browser_errors, browser_errors
         await browser.close()
-    print(json.dumps({"result": "passed", "checks": ["auto dataset/manual creation", "8 groups/23 stages", "SSE cursor/no consent", "persistent exact retry", "late snapshot rejected", "resume preserves approval", "PDF selection", "final/history separation", "v2 report-only source/experiment tabs", "final feedback return to revision", "draft/invalidation", "final approval", "390px overflow", "explicit legacy clone"], "screenshots": str(SCREENSHOTS), "evidence_scope": "browser/API contract fixtures only"}, ensure_ascii=False))
+    print(json.dumps({"result": "passed", "checks": ["task search/status filters", "dialog focus/escape", "create three budgets/review stages", "mode preserves gate", "settings save/conflict/failure", "draft retention across SSE/tabs/navigation", "three viewport stable shell", "auto dataset/manual creation", "8 groups/23 stages", "SSE cursor/no consent", "persistent exact retry", "late snapshot rejected", "resume preserves approval", "PDF selection", "final/history separation", "v2 report-only source/experiment tabs", "final feedback return to revision", "draft/invalidation", "final approval", "390px overflow", "explicit legacy clone"], "screenshots": str(SCREENSHOTS), "evidence_scope": "browser/API contract fixtures only"}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -46,10 +46,13 @@ and capabilities. Markdown is rendered without arbitrary raw HTML execution.
 ## 4. Validation and error matrix
 
 Show persisted intervention instructions, revision numbers and effective/pending
-states below the intervention form. A recovery budget is optional and must be
-explicitly entered. Use integer step 1 with a minimum of the previous budget + 1;
-a step of 1,000 would reject a round value such as 160,000 when the minimum is
-80,001 through native browser validation before any request reaches the API.
+states. Current clients use the complete task settings form described below.
+For historical token-only recovery clients using the compatibility `/budgets`
+route, a recovery budget is optional and must be explicitly entered. Use integer
+step 1 with a minimum of the previous budget + 1; a step of 1,000 would reject a
+round value such as 160,000 when the minimum is 80,001 through native browser
+validation before any request reaches the API. The new `/settings` route follows
+its own three-budget reduction/usage rules instead of this increase-only minimum.
 
 Figure galleries group the same logical filename across formats, manuscript
 copies and retained revisions. Prefer the newest valid revision and then a
@@ -124,3 +127,45 @@ separate origins, delayed stale responses, exact decision retry after reload,
 PDF selection invalidation, final/history separation and mobile overflow. Fixture
 screenshots prove the client contract; actual API research and PDF acceptance are
 additional release checks.
+
+## Task controls and UI structure
+
+The task-settings contract is in [backend/task-settings.md](../backend/task-settings.md).
+Use `PATCH /api/runs/{id}/settings` with `expected_settings_version` for mode,
+review-node and all-three-budget edits. Ordinary SSE progress must not reset a
+dirty form or change its settings edit token. Keep drafts keyed by run identity;
+preserve them after validation/conflict errors and require an explicit retry.
+Apply saved snapshots through the same monotonic state-version guard as all other
+responses. Mode switching cannot consume a pending approval.
+
+If a save can resolve after leaving the task, clear its confirmed stored draft
+in the successful request path as well as the mounted component lifecycle. Clear
+only the exact submitted draft: returning to the task and entering newer input
+must not let the old response delete that newer draft. Test both leaving until
+success and returning/editing before the old response arrives, followed by reload.
+
+Home is a task list with search/status filter and a functional new-task dialog.
+Task details have normal tabs: 流程、文献、实验、论文、文件、记录、设置.
+Settings and creation share normal labeled mode, review-stage and budget fields.
+Display model calls, tokens and CPU usage/limits as readable data. Derive review
+stage titles/order from the workflow catalog; do not hardcode a second list.
+
+Use custom neutral white/gray styling, restrained blue, normal 14–16px controls
+and body text, fine dividers and modest corner radii. Remove promotional copy,
+eyebrow headings, decorative badges/stamps, repetitive subtitles, static helper
+microcopy, version footer and nonfunctional avatar controls from JSX. Enlarging
+the old decorative text or hiding it with CSS does not satisfy this requirement.
+Actual report content, validation errors and necessary labels remain visible at
+normal size. Do not trim scientific report prose to meet a decorative copy rule.
+
+Desktop layout has a definite `100dvh` shell, non-growing sidebar and fixed main
+header/tab rows. Middle navigation and main content scroll within `min-height:0`
+containers. Loading, long reports, live updates and switching short/long tabs must
+not push the sidebar status outside the viewport. Use a navigation drawer at
+mobile widths; allow local table/code scrolling without page-wide overflow.
+
+Regression example: at 1440×900 the old flex/min-height layout grew the sidebar to
+1465px and put its footer at y=1361. Test bounding rectangles and actual scrolling
+on both long/short views, not only screenshot appearance at the initial page.
+Validate desktop 1440×900 and 1280×720 plus mobile 390×844, keyboard focus, dialog
+Escape/focus return, review controls and the absence of old decorative strings.

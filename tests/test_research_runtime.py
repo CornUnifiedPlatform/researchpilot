@@ -5,7 +5,7 @@ from pathlib import Path
 
 from researchpilot.agents.research_runtime import ResearchWorkflowEngine
 from researchpilot.config import Settings
-from researchpilot.schemas import RunCreate
+from researchpilot.schemas import RunCreate, RunSettingsPatch
 from researchpilot.service import ResearchService
 from researchpilot.storage import SQLiteStore
 from test_workflow_v2 import candidate_fixture, new_run, through, until
@@ -124,6 +124,107 @@ async def test_execution_failure_is_charged_and_typed_with_failed_report(tmp_pat
         assert failed.stages[0].report.checks[0].status == "failed"
         assert any(event.kind == "execution_usage" for event in failed.events)
     finally:
+        await service.stop()
+
+
+async def test_budget_raise_during_cpu_operation_affects_only_the_next_allocation(tmp_path):
+    settings = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
+    started = asyncio.Event()
+    release = asyncio.Event()
+    timeouts = []
+
+    class Isolation:
+        async def run_project(self, payload, *, workspace, cancelled):
+            timeouts.append(payload["timeout_seconds"])
+            if len(timeouts) == 1:
+                started.set()
+                await release.wait()
+                assert payload["timeout_seconds"] == 30
+            return {"elapsed_seconds": 5}
+
+    class Adapter:
+        async def run_stage(self, context, request, cancelled):
+            for _ in range(2):
+                await request("execute", {"timeout_seconds": 99999})
+            return result(context)
+
+    service = ResearchService(
+        settings,
+        engine=ResearchWorkflowEngine(
+            adapter=Adapter(), role_factory=Role, execution_service=Isolation()
+        ),
+    )
+    await service.start()
+    try:
+        run = service.create_run(
+            RunCreate(
+                topic="Controlled live execution budget changes",
+                mode="manual",
+                budgets={"cpu_seconds": 30},
+            )
+        )
+        await asyncio.wait_for(started.wait(), timeout=5)
+        changed = service.update_settings(
+            run.id, RunSettingsPatch(expected_settings_version=0, budgets={"cpu_seconds": 60})
+        )
+        assert changed.status == "running"
+        assert changed.usage["cpu_seconds"] == 0
+        release.set()
+        pending = await until(service, run.id, "waiting_for_user")
+        assert timeouts == [30, 55]
+        assert pending.usage["cpu_seconds"] == 10
+        assert pending.budgets.cpu_seconds == 60
+    finally:
+        release.set()
+        await service.stop()
+
+
+async def test_revised_worker_releases_old_attempt_before_waiting_budget_reduction(tmp_path):
+    settings = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
+    started = asyncio.Event()
+    release = asyncio.Event()
+    executions = []
+
+    class Adapter:
+        async def run_stage(self, context, request, cancelled):
+            executions.append(context["execution_id"])
+            if len(executions) == 1:
+                started.set()
+                await release.wait()
+                assert cancelled()
+            return result(context)
+
+    service = ResearchService(
+        settings, engine=ResearchWorkflowEngine(adapter=Adapter(), role_factory=Role)
+    )
+    await service.start()
+    try:
+        run = service.create_run(
+            RunCreate(topic="Revise a running controlled study", mode="manual")
+        )
+        await asyncio.wait_for(started.wait(), timeout=5)
+        changed = service.intervene(run.id, "Narrow the research question", "topic_init")
+        assert changed.active_revision == 2
+        release.set()
+        pending = await until(service, run.id, "waiting_for_user")
+        assert len(executions) == 2
+        assert pending.pending_approval.execution_id == executions[1]
+        assert pending.pending_approval.revision_id == 2
+        assert all(artifact.execution_id != executions[0] for artifact in pending.artifacts)
+        history = service.store.execution_history(run.id, "topic_init")
+        assert {item["id"]: item["status"] for item in history} == {
+            executions[0]: "interrupted",
+            executions[1]: "completed",
+        }
+        reduced = service.update_settings(
+            run.id, RunSettingsPatch(expected_settings_version=0, budgets={"cpu_seconds": 60})
+        )
+        assert reduced.budgets.cpu_seconds == 60
+        assert reduced.pending_approval == pending.pending_approval
+        assert reduced.status == "waiting_for_user"
+        assert reduced.usage == pending.usage
+    finally:
+        release.set()
         await service.stop()
 
 

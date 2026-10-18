@@ -23,6 +23,7 @@ from .schemas import (
     RunCommand,
     RunCreate,
     RunList,
+    RunSettingsPatch,
     RunSnapshot,
     StageDecision,
     StageHistory,
@@ -231,6 +232,10 @@ def create_app(
     @app.patch("/api/runs/{run_id}/budgets", response_model=RunSnapshot)
     async def increase_token_budget(run_id: str, payload: TokenBudgetIncrease) -> RunSnapshot:
         return research_service.increase_token_budget(run_id, payload.max_tokens)
+
+    @app.patch("/api/runs/{run_id}/settings", response_model=RunSnapshot)
+    async def update_settings(run_id: str, payload: RunSettingsPatch) -> RunSnapshot:
+        return research_service.update_settings(run_id, payload)
 
     @app.get("/api/runs/{run_id}/events")
     async def events(

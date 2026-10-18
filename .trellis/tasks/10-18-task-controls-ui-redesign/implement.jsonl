@@ -1,0 +1,9 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend conventions and checks"}
+{"file": ".trellis/spec/backend/research-contracts.md", "reason": "Evidence, persistence and security invariants"}
+{"file": ".trellis/spec/backend/workflow-v2.md", "reason": "Exact stage approval and publication contracts"}
+{"file": ".trellis/spec/backend/service-deployment.md", "reason": "Protect ongoing study during service rollout"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend conventions and required checks"}
+{"file": ".trellis/spec/frontend/workbench-contracts.md", "reason": "Authoritative snapshots, SSE, decisions and deliverables"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Keep persistence, API and UI contracts aligned"}
+{"file": ".trellis/tasks/10-18-task-controls-ui-redesign/research/baseline.md", "reason": "Verified existing behavior and environment"}
+{"file": ".trellis/spec/backend/task-settings.md", "reason": "New approved settings and selected-review contract"}

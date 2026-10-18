@@ -114,6 +114,8 @@ export interface RunSnapshot {
   current_stage: StageKey | null;
   active_revision: number;
   mode: "auto" | "manual" | "guided";
+  review_stages: StageKey[];
+  settings_version: number;
   workflow_version: string;
   state_version: number;
   parent_run_id: string | null;
@@ -155,6 +157,7 @@ export interface PublicConfig {
   fallback_models: string[];
   datasets: DatasetOption[];
   default_budgets: BudgetLimits;
+  budget_limits?: Record<keyof BudgetLimits, { min: number; max: number }>;
 }
 
 export interface HealthResponse {
@@ -241,4 +244,11 @@ export interface DeliverablesSnapshot {
   checks: StageCheck[];
   unresolved_issues: string[];
   history_url: string;
+}
+
+export interface RunSettingsPatch {
+  expected_settings_version: number;
+  mode?: "auto" | "manual";
+  review_stages?: StageKey[];
+  budgets?: Partial<BudgetLimits>;
 }

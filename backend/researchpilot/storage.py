@@ -24,6 +24,7 @@ from .schemas import (
     Event,
     Intervention,
     RunCreate,
+    RunSettingsPatch,
     RunSnapshot,
     RunStatus,
     Source,
@@ -202,6 +203,8 @@ class SQLiteStore:
                 "runs": {
                     "workflow_version": "TEXT NOT NULL DEFAULT 'legacy-8-v1'",
                     "state_version": "INTEGER NOT NULL DEFAULT 0",
+                    "settings_version": "INTEGER NOT NULL DEFAULT 0",
+                    "review_stages_json": "TEXT NOT NULL DEFAULT '[]'",
                     "control_intent": "TEXT",
                     "parent_run_id": "TEXT",
                 },
@@ -292,8 +295,9 @@ class SQLiteStore:
                 """INSERT INTO runs
                    (id,topic,status,current_stage,active_revision,mode,language,dataset,
                     requested_model,actual_models_json,budgets_json,usage_json,created_at,
-                    updated_at,last_event_seq,error_json,state_json,workflow_version,parent_run_id)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    updated_at,last_event_seq,error_json,state_json,workflow_version,parent_run_id,
+                    review_stages_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     run_id,
                     request.topic,
@@ -314,6 +318,7 @@ class SQLiteStore:
                     _json(state),
                     workflow_version,
                     parent_run_id,
+                    _json(request.review_stages if workflow_version == WORKFLOW_VERSION else []),
                 ),
             )
             connection.execute(
@@ -393,6 +398,93 @@ class SQLiteStore:
             if cursor.rowcount != 1:
                 raise KeyError(run_id)
 
+    def update_settings(
+        self, run_id: str, patch: RunSettingsPatch, *, active: bool = False
+    ) -> None:
+        """Serialize user settings against usage, reservations and stage boundaries."""
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = self._workflow_row(connection, run_id)
+            if row["status"] in {"completed", "cancelled"} or row["control_intent"] == "cancel":
+                raise WorkflowConflict(
+                    "invalid_transition", "Completed or cancelled runs cannot change settings."
+                )
+            if row["settings_version"] != patch.expected_settings_version:
+                raise WorkflowConflict(
+                    "settings_conflict", "Settings changed. Refresh and review before saving again."
+                )
+            previous = {
+                "mode": row["mode"],
+                "review_stages": _unjson(row["review_stages_json"], []),
+                "budgets": _unjson(row["budgets_json"], {}),
+            }
+            changes = patch.model_dump(exclude_unset=True, exclude={"expected_settings_version"})
+            updated = {**previous, **changes}
+            updated["budgets"] = {**previous["budgets"], **changes.get("budgets", {})}
+            if previous == updated:
+                return
+            if "budgets" in changes:
+                usage = _unjson(row["usage_json"], {})
+                held = connection.execute(
+                    "SELECT COALESCE(SUM(reserved_tokens),0) FROM model_calls "
+                    "WHERE run_id=? AND tokens IS NULL",
+                    (run_id,),
+                ).fetchone()[0]
+                lowered = any(
+                    value < previous["budgets"][name] for name, value in changes["budgets"].items()
+                )
+                if lowered:
+                    execution_live = connection.execute(
+                        "SELECT 1 FROM stage_executions WHERE run_id=? "
+                        "AND status='running' LIMIT 1",
+                        (run_id,),
+                    ).fetchone()
+                    request_live = connection.execute(
+                        "SELECT 1 FROM model_calls WHERE run_id=? AND finished=0 LIMIT 1",
+                        (run_id,),
+                    ).fetchone()
+                    if (
+                        row["status"] in {"running", "pausing"}
+                        or active
+                        or execution_live
+                        or request_live
+                    ):
+                        raise WorkflowConflict(
+                            "budget_reduction_requires_pause",
+                            "Pause the run and wait for active work to finish "
+                            "before lowering limits.",
+                        )
+                for name, consumed in (
+                    ("max_calls", usage.get("calls", 0)),
+                    ("max_tokens", usage.get("tokens", 0) + held),
+                    ("cpu_seconds", usage.get("cpu_seconds", 0)),
+                ):
+                    if name in changes["budgets"] and updated["budgets"][name] < consumed:
+                        raise WorkflowConflict(
+                            "budget_below_usage",
+                            f"{name} must cover at least {consumed} consumed or reserved units.",
+                        )
+            connection.execute(
+                "UPDATE runs SET mode=?,review_stages_json=?,budgets_json=?,"
+                "settings_version=settings_version+1 WHERE id=?",
+                (
+                    updated["mode"],
+                    _json(updated["review_stages"]),
+                    _json(updated["budgets"]),
+                    run_id,
+                ),
+            )
+            self._event_tx(
+                connection,
+                row,
+                "run_settings_updated",
+                {
+                    "previous": previous,
+                    "current": updated,
+                    "settings_version": row["settings_version"] + 1,
+                },
+            )
+
     def increase_token_budget(self, run_id: str, max_tokens: int) -> int:
         """Raise a paused/terminal run's token ceiling with an atomic audit event."""
         allowed_statuses = {"paused", "failed", "completed"}
@@ -440,7 +532,8 @@ class SQLiteStore:
             )
             connection.execute(
                 "UPDATE runs SET budgets_json=?,last_event_seq=?,"
-                "state_version=state_version+1,updated_at=? WHERE id=?",
+                "state_version=state_version+1,settings_version=settings_version+1,"
+                "updated_at=? WHERE id=?",
                 (_json(budgets), seq, timestamp.isoformat(), run_id),
             )
         return previous_max_tokens
@@ -961,6 +1054,8 @@ class SQLiteStore:
                 current_stage=row["current_stage"],
                 active_revision=row["active_revision"],
                 mode=row["mode"],
+                review_stages=_unjson(row["review_stages_json"], []),
+                settings_version=row["settings_version"],
                 language=row["language"],
                 dataset=row["dataset"],
                 workflow_version=row["workflow_version"],
@@ -1033,7 +1128,26 @@ class SQLiteStore:
                 )
                 self._event_tx(connection, row, "run_interrupted", error)
                 recovered.append(run_id)
+            # Startup owns no live workers. A revision or cancellation may already
+            # have changed the run status before its previous worker was interrupted.
+            connection.execute(
+                "UPDATE stage_executions SET status='interrupted',finished_at=? "
+                "WHERE status='running'",
+                (utc_now().isoformat(),),
+            )
+            connection.execute("UPDATE model_calls SET finished=1 WHERE finished=0")
         return recovered
+
+    def release_execution(self, run_id: str, execution_id: str | None) -> None:
+        """Release an attempt only after its owning worker has actually returned."""
+        if execution_id is None:
+            return
+        with self._lock, self._connection() as connection:
+            connection.execute(
+                "UPDATE stage_executions SET status='interrupted',finished_at=? "
+                "WHERE run_id=? AND id=? AND status='running'",
+                (utc_now().isoformat(), run_id, execution_id),
+            )
 
     # Versioned workflow transitions. Every method below that writes state owns
     # one BEGIN IMMEDIATE transaction; callers must never split approval/publish.
@@ -1563,7 +1677,7 @@ class SQLiteStore:
                 stage=stage,
                 execution_id=execution_id,
             )
-            if row["mode"] == "manual":
+            if row["mode"] == "manual" or stage in _unjson(row["review_stages_json"], []):
                 gate = StageApproval(
                     id=uuid.uuid4().hex,
                     stage=stage,
@@ -1604,6 +1718,7 @@ class SQLiteStore:
 
     def _advance_tx(self, connection, row, state, execution, result):
         stage = execution["stage"]
+        approval = self._approved_result_tx(connection, row, state, execution)
         decision = result.get("decision") or {"action": "continue"}
         restart = decision.get("restart_from") if decision.get("action") != "continue" else None
         if restart:
@@ -1616,14 +1731,6 @@ class SQLiteStore:
                 )
             loops[stage] = count
             origin_report = next(item["report"] for item in state["stages"] if item["key"] == stage)
-            approval = connection.execute(
-                "SELECT id FROM stage_approvals WHERE execution_id=? AND status='approved'",
-                (execution["id"],),
-            ).fetchone()
-            if row["mode"] == "manual" and not approval:
-                raise WorkflowConflict(
-                    "stage_approval_required", "A proposed repair needs exact stage approval."
-                )
             # Reports/artifacts become historical below. Keep the accepted correction
             # itself durable so downstream input selection cannot discard its purpose.
             feedback = _redact(
@@ -1688,6 +1795,7 @@ class SQLiteStore:
                 )
 
     def _finalize_tx(self, connection, row, state, execution):
+        self._approved_result_tx(connection, row, state, execution)
         if any(item["status"] != "completed" for item in state["stages"]):
             raise WorkflowConflict(
                 "workflow_incomplete", "All research stages must complete before final delivery."
@@ -1729,6 +1837,36 @@ class SQLiteStore:
             execution_id=execution["id"],
         )
         return "completed"
+
+    @staticmethod
+    def _approved_result_tx(connection, row, state, execution):
+        """A saved exact-result gate is authoritative regardless of current settings."""
+        stage = next(item for item in state["stages"] if item["key"] == execution["stage"])
+        gate = connection.execute(
+            "SELECT * FROM stage_approvals WHERE run_id=? AND execution_id=?",
+            (row["id"], execution["id"]),
+        ).fetchone()
+        if gate:
+            saved = _unjson(gate["approval_json"], {})
+            if (
+                gate["status"] != "approved"
+                or gate["revision"] != execution["revision"]
+                or gate["revision"] != row["active_revision"]
+                or saved.get("report_id") != (stage.get("report") or {}).get("id")
+                or (
+                    saved.get("candidate_id") is not None
+                    and saved["candidate_id"] != state.get("publication_id")
+                )
+            ):
+                raise WorkflowConflict(
+                    "stage_approval_required",
+                    "Approve the exact saved stage result before continuing.",
+                )
+        elif stage.get("approval_status") != "not_required":
+            raise WorkflowConflict(
+                "stage_approval_required", "The stage result requires its saved approval."
+            )
+        return gate
 
     def _invalidate_tx(self, connection, row, state, restart):
         affected = downstream(restart)

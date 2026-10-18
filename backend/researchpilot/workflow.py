@@ -58,6 +58,14 @@ STAGE_KEYS = tuple(stage.key for stage in STAGES)
 STAGE_BY_KEY = {stage.key: stage for stage in STAGES}
 
 
+def canonical_review_stages(stages: list[str]) -> list[str]:
+    if len(set(stages)) != len(stages):
+        raise ValueError("review_stages cannot contain duplicates")
+    if set(stages) - set(STAGE_KEYS):
+        raise ValueError("review_stages must use keys from the workflow catalog")
+    return [stage for stage in STAGE_KEYS if stage in stages]
+
+
 class RuntimeOutcome(StrEnum):
     QUEUED = "queued"
     WAITING = "waiting"

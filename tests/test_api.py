@@ -275,6 +275,100 @@ async def test_errors_and_budget_updates_are_typed_and_redacted(tmp_path):
         assert unchanged.status_code == 422
 
 
+async def test_settings_api_preserves_pending_approval_and_detects_conflicts(tmp_path):
+    settings = _settings(tmp_path)
+    service = ResearchService(settings, engine=_StageEngine())
+    async with _client(settings, service) as client:
+        run = await _create(client, mode="auto", review_stages=["search_strategy", "topic_init"])
+        assert run["review_stages"] == ["topic_init", "search_strategy"]
+        assert run["settings_version"] == 0
+        first = await _wait(client, run["id"], "waiting_for_user")
+        settings_url = f"/api/runs/{run['id']}/settings"
+        payload = {
+            "expected_settings_version": 0,
+            "mode": "manual",
+            "review_stages": ["search_strategy"],
+            "budgets": {"max_calls": 64, "max_tokens": 120000, "cpu_seconds": 90},
+        }
+        response = await client.patch(settings_url, json=payload)
+        assert response.status_code == 200
+        changed = response.json()
+        assert changed["settings_version"] == 1
+        assert changed["budgets"] == payload["budgets"]
+        assert changed["pending_approval"] == first["pending_approval"]
+        assert changed["status"] == "waiting_for_user"
+        assert (await client.get(f"/api/runs/{run['id']}")).json()["budgets"] == payload["budgets"]
+        stale = await client.patch(settings_url, json=payload)
+        assert stale.status_code == 409
+        assert stale.json()["error"]["code"] == "settings_conflict"
+        changed = (
+            await client.patch(settings_url, json={"expected_settings_version": 1, "mode": "auto"})
+        ).json()
+        assert changed["review_stages"] == ["search_strategy"]
+        assert changed["pending_approval"] == first["pending_approval"]
+        assert (await client.post(f"/api/runs/{run['id']}/resume")).status_code == 409
+        approved = await client.post(
+            f"/api/runs/{run['id']}/stages/topic_init/approve", json=_decision(first)
+        )
+        assert approved.status_code == 200
+        second = await _wait(client, run["id"], "waiting_for_user")
+        assert second["pending_approval"]["stage"] == "search_strategy"
+        assert second["stages"][1]["approval_status"] == "not_required"
+        await client.post(f"/api/runs/{run['id']}/cancel")
+        rejected = await client.patch(
+            settings_url, json={"expected_settings_version": 2, "mode": "manual"}
+        )
+        assert rejected.status_code == 409
+        assert rejected.json()["error"]["code"] == "invalid_transition"
+
+
+async def test_settings_api_validation_metadata_and_legacy_mutation(tmp_path):
+    settings = _settings(tmp_path)
+    service = ResearchService(settings, engine=_StageEngine())
+    async with _client(settings, service) as client:
+        run = await _create(client)
+        await _wait(client, run["id"], "waiting_for_user")
+        url = f"/api/runs/{run['id']}/settings"
+        for invalid in (
+            {"mode": "auto"},
+            {"expected_settings_version": True, "mode": "auto"},
+            {"expected_settings_version": 0},
+            {"expected_settings_version": 0, "review_stages": ["topic_init", "topic_init"]},
+            {"expected_settings_version": 0, "budgets": {"max_calls": 20.0}},
+            {"expected_settings_version": 0, "budgets": {"max_tokens": "2000"}},
+            {"expected_settings_version": 0, "budgets": {"cpu_seconds": None}},
+        ):
+            response = await client.patch(url, json=invalid)
+            assert response.status_code == 422
+            assert response.json()["error"]["code"] == "validation_error"
+        config = (await client.get("/api/config/public")).json()
+        assert config["budget_limits"] == {
+            "max_calls": {"min": 4, "max": 1024},
+            "max_tokens": {"min": 1000, "max": 10000000},
+            "cpu_seconds": {"min": 30, "max": 28800},
+        }
+        missing = await client.patch(
+            "/api/runs/unknown/settings", json={"expected_settings_version": 0, "mode": "auto"}
+        )
+        assert missing.status_code == 404
+        legacy = service.store.create_run(
+            RunCreate(topic="Legacy settings compatibility"),
+            "fixture",
+            workflow_version="legacy-8-v1",
+        )
+        response = await client.patch(
+            f"/api/runs/{legacy.id}/settings",
+            json={"expected_settings_version": 0, "mode": "manual"},
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "legacy_workflow_requires_upgrade"
+        service.store.update_run(legacy.id, status="completed")
+        response = await client.patch(f"/api/runs/{legacy.id}/budgets", json={"max_tokens": 900000})
+        assert response.status_code == 200
+        assert response.json()["settings_version"] == 1
+        assert response.json()["status"] == "completed"
+
+
 async def test_configured_cors_supports_separate_frontend_budget_commands(tmp_path):
     settings = _settings(tmp_path)
     service = ResearchService(settings, engine=_StageEngine())

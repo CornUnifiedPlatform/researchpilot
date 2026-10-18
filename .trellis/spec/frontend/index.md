@@ -14,6 +14,8 @@ remain bootstrap scaffolding.
 
 Read [Workbench contracts](./workbench-contracts.md), the backend research
 contract, and the shared cross-layer guide before changing API consumers.
+Task settings and selected review stages are defined in
+[Task settings](../backend/task-settings.md).
 
 ## Quality Check
 
