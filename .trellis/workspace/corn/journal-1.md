@@ -83,3 +83,37 @@ Delivered the 23-stage workflow, manual approvals, PDF-first publication and sep
 ### Status
 
 [OK] **Completed**
+
+
+## Session 4: Task controls and research workbench redesign
+<!-- trellis-session: v=2 fp=9018cf2787c0338a -->
+
+**Date**: 2026-10-18
+**Task**: Task controls and research workbench redesign
+**Branch**: `feat/task-controls-ui-redesign`
+
+### Summary
+
+Completed in-task auto/manual switching, persistent selected-stage review gates and versioned three-budget settings. Rebuilt the React workbench as a concise task list and seven-tab interface with fixed viewport layout. Verified 418 tests, browser flows, existing-data migration and public deployment; preserved all five existing studies.
+
+### Main Changes
+
+- Added atomic task settings, budget reservation checks, selected review stages and durable pending-approval behavior.
+- Rebuilt navigation, task creation, workflow reports and settings; removed decorative microcopy and fixed sidebar layout.
+- Fixed delayed-save draft cleanup across navigation and captured contracts in project specs.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `000a873` | feat: add task controls and rebuild the research workbench |
+
+### Testing
+
+- [OK] 418 pytest passed; 20 existing opt-in Docker cases skipped; Ruff, TypeScript and production build passed.
+- [OK] Same-origin and separate API-origin browser suites passed; real HTTP and unmocked browser checks covered 21 tab/viewport combinations.
+- [OK] Copied live DB migration preserved 5 tasks and 181 artifact rows. Guarded API update preserved all task states; public desktop/mobile UI verified.
+
+### Status
+
+[OK] **Completed**
