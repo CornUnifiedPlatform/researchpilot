@@ -61,3 +61,25 @@ Closed out the ResearchPilot follow-up fixes and prepared the repository for Cor
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: Research workflow redesign and persistent services
+<!-- trellis-session: v=2 fp=030a64717c308f8e -->
+
+**Date**: 2026-10-18
+**Task**: Research workflow redesign and persistent services
+**Branch**: `feat/research-workflow-redesign`
+
+### Summary
+
+Delivered the 23-stage workflow, manual approvals, PDF-first publication and separated API/frontend contracts. Configured gpt-5.6-terra with xhigh, preserved historical data and resumed only the existing study. Enabled systemd frontend alongside the existing API without restarting the active backend. Final local checks: 376 passed, 20 Docker-opt-in skipped; Ruff, frontend build and unit verification passed. Archived development work at user request; the ongoing study has not yet established completed-paper quality or AutoResearchClaw parity.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b499742` | feat: add 23-stage research workflow and persistent services |
+
+### Status
+
+[OK] **Completed**
