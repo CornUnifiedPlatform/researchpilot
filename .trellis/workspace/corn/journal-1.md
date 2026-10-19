@@ -117,3 +117,25 @@ Completed in-task auto/manual switching, persistent selected-stage review gates 
 ### Status
 
 [OK] **Completed**
+
+
+## Session 5: Model deadline repair and real Huber stage recovery
+<!-- trellis-session: v=2 fp=f1723c126952118d -->
+
+**Date**: 2026-10-19
+**Task**: Model deadline repair and real Huber stage recovery
+**Branch**: `fix/model-deadline-recovery`
+
+### Summary
+
+Added saved per-role model wait limit (default15 minutes, range1–30), propagated it across SDK/worker/deadlines, and preserved cancellation/accounting. 437 tests passed; browser and build checks passed. Deployed safely and recovered the actual Huber hypothesis stage with four real calls (189/533/596/604 seconds); run now awaits exact human review. Prior budgets/history preserved.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3e2d3ae` | fix: make model wait deadlines configurable per task |
+
+### Status
+
+[OK] **Completed**
