@@ -32,4 +32,4 @@ Official source components actually used; no sample charts/accounts/slogans; all
 - [x] Frontend typecheck/build, independent review, both full browser configurations and actual read-only inspections passed.
 - [x] Specs and source provenance updated.
 - [x] Frontend-only rollout and public smoke; implementation committed as fad4c9f.
-- [ ] Archive/journal completion.
+- [x] Quality gate complete; task archived and session journal recorded through Trellis finish-work.
