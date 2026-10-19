@@ -40,6 +40,12 @@ request ledger, including retries and actual model provenance. Reservations boun
 requests; recorded token usage comes from provider response metadata. Configured
 fallbacks are visible and do not relax scientific checks.
 
+Each role reads `budgets.model_timeout_seconds` from the current persisted task
+settings (default 900, range 60–1,800). One deadline bounds SDK transport,
+stream first/idle waits, worker completion and the outer role wait, including
+retries and configured fallbacks. It does not consume experiment CPU allowance.
+Changes apply to the next role; a separate watchdog keeps pause/cancel responsive.
+
 ## Manual decisions and revisions
 
 Automatic mode schedules the next stage after validation. Manual mode atomically

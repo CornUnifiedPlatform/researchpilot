@@ -111,6 +111,7 @@ async def test_api_catalog_and_all_stage_fields_match_backend_contract(tmp_path)
             "max_calls": 128,
             "max_tokens": 800000,
             "cpu_seconds": 3600,
+            "model_timeout_seconds": 900,
         }
         assert config["datasets"][0]["id"] == "auto"
         run = await _create(client, mode="guided")
@@ -279,16 +280,27 @@ async def test_settings_api_preserves_pending_approval_and_detects_conflicts(tmp
     settings = _settings(tmp_path)
     service = ResearchService(settings, engine=_StageEngine())
     async with _client(settings, service) as client:
-        run = await _create(client, mode="auto", review_stages=["search_strategy", "topic_init"])
+        run = await _create(
+            client,
+            mode="auto",
+            review_stages=["search_strategy", "topic_init"],
+            budgets={"model_timeout_seconds": 600},
+        )
         assert run["review_stages"] == ["topic_init", "search_strategy"]
         assert run["settings_version"] == 0
+        assert run["budgets"]["model_timeout_seconds"] == 600
         first = await _wait(client, run["id"], "waiting_for_user")
         settings_url = f"/api/runs/{run['id']}/settings"
         payload = {
             "expected_settings_version": 0,
             "mode": "manual",
             "review_stages": ["search_strategy"],
-            "budgets": {"max_calls": 64, "max_tokens": 120000, "cpu_seconds": 90},
+            "budgets": {
+                "max_calls": 64,
+                "max_tokens": 120000,
+                "cpu_seconds": 90,
+                "model_timeout_seconds": 1200,
+            },
         }
         response = await client.patch(settings_url, json=payload)
         assert response.status_code == 200
@@ -297,7 +309,7 @@ async def test_settings_api_preserves_pending_approval_and_detects_conflicts(tmp
         assert changed["budgets"] == payload["budgets"]
         assert changed["pending_approval"] == first["pending_approval"]
         assert changed["status"] == "waiting_for_user"
-        assert (await client.get(f"/api/runs/{run['id']}")).json()["budgets"] == payload["budgets"]
+        assert (await client.get(f"/api/runs/{run['id']}")).json()["budgets"] == changed["budgets"]
         stale = await client.patch(settings_url, json=payload)
         assert stale.status_code == 409
         assert stale.json()["error"]["code"] == "settings_conflict"
@@ -337,15 +349,40 @@ async def test_settings_api_validation_metadata_and_legacy_mutation(tmp_path):
             {"expected_settings_version": 0, "budgets": {"max_calls": 20.0}},
             {"expected_settings_version": 0, "budgets": {"max_tokens": "2000"}},
             {"expected_settings_version": 0, "budgets": {"cpu_seconds": None}},
+            {
+                "expected_settings_version": 0,
+                "mode": "auto",
+                "budgets": {"model_timeout_seconds": 900.0},
+            },
+            {
+                "expected_settings_version": 0,
+                "mode": "auto",
+                "budgets": {"model_timeout_seconds": 1801},
+            },
+            {
+                "expected_settings_version": 0,
+                "mode": "auto",
+                "budgets": {"model_timeout_seconds": 59},
+            },
+            {
+                "expected_settings_version": 0,
+                "mode": "auto",
+                "budgets": {"model_timeout_seconds": True},
+            },
         ):
             response = await client.patch(url, json=invalid)
             assert response.status_code == 422
             assert response.json()["error"]["code"] == "validation_error"
+        unchanged = service.get_run(run["id"])
+        assert unchanged.settings_version == 0
+        assert unchanged.mode == "manual"
+        assert unchanged.budgets.model_timeout_seconds == 900
         config = (await client.get("/api/config/public")).json()
         assert config["budget_limits"] == {
             "max_calls": {"min": 4, "max": 1024},
             "max_tokens": {"min": 1000, "max": 10000000},
             "cpu_seconds": {"min": 30, "max": 28800},
+            "model_timeout_seconds": {"min": 60, "max": 1800},
         }
         missing = await client.patch(
             "/api/runs/unknown/settings", json={"expected_settings_version": 0, "mode": "auto"}

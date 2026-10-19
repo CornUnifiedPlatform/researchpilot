@@ -23,6 +23,7 @@ export interface BudgetLimits {
   max_calls: number;
   max_tokens: number;
   cpu_seconds: number;
+  model_timeout_seconds: number;
 }
 
 export interface Usage {
@@ -157,7 +158,7 @@ export interface PublicConfig {
   fallback_models: string[];
   datasets: DatasetOption[];
   default_budgets: BudgetLimits;
-  budget_limits?: Record<keyof BudgetLimits, { min: number; max: number }>;
+  budget_limits?: Partial<Record<keyof BudgetLimits, { min: number; max: number }>>;
 }
 
 export interface HealthResponse {

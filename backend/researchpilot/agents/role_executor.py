@@ -18,6 +18,7 @@ import weakref
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from ..config import Settings
@@ -120,6 +121,8 @@ class _RoleCall:
     executor: SwarmflowRoleExecutor
     payload: dict[str, Any]
     model: str
+    timeout_seconds: float
+    started_at: float
     request_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     requests: dict[str, int] = field(default_factory=dict)
     responses: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -128,6 +131,11 @@ class _RoleCall:
     error: BaseException | None = None
     closed: bool = False
     attempts: int = 0
+    timeout_error: ServiceError | None = None
+
+    @property
+    def remaining_seconds(self) -> float:
+        return max(0, self.timeout_seconds - (monotonic() - self.started_at))
 
     def fail(self, exc: BaseException) -> None:
         from openjiuwen.core.runner.callback import AbortError
@@ -139,7 +147,10 @@ class _RoleCall:
         try:
             if self.closed:
                 raise ServiceError("stale_model_request", "This role call has ended.", 409, True)
-            return self.executor._check_current()
+            current = self.executor._check_current()
+            if self.error is not None:
+                self.fail(self.error)
+            return current
         except (RunCancelled, RunPaused, ServiceError) as exc:
             self.fail(exc)
         raise AssertionError("unreachable")
@@ -163,6 +174,9 @@ async def _transform_request(*args: Any, session: Any = None, **kwargs: Any) -> 
     if scope is None:
         return args, kwargs
     current = scope.check()
+    remaining_seconds = scope.remaining_seconds
+    if remaining_seconds <= 0:
+        scope.fail(scope.executor._timeout_error(scope, origin="request_deadline"))
     # A conservative byte bound for text tokenization plus chat framing avoids
     # chopping evidence to fit the remaining budget. It is a reservation, never
     # recorded as measured token usage.
@@ -191,6 +205,7 @@ async def _transform_request(*args: Any, session: Any = None, **kwargs: Any) -> 
         max_tokens=maximum,
         model=scope.model,
         temperature=scope.payload["temperature"],
+        timeout=remaining_seconds,
     )
     transformed.pop("tool_choice", None)
     if scope.payload["json_mode"]:
@@ -277,6 +292,8 @@ async def _account_failure(
     try:
         scope.executor.store.finish_model_call(scope.executor.snapshot.id, call_id, tokens=None)
         scope.failures[call_id] = detail
+        if scope.executor._is_timeout(error) or scope.executor._is_timeout(error_message):
+            scope.error = scope.executor._timeout_error(scope, origin="model_transport")
         scope.executor._event(
             "model_request_failed",
             {
@@ -341,7 +358,6 @@ class SwarmflowRoleExecutor:
         self.execution_id = next(
             (item.execution_id for item in snapshot.stages if item.key == self.stage), None
         )
-        self.timeout = float(getattr(settings, "model_request_timeout_seconds", 300))
         self.output_ceiling = int(getattr(settings, "model_max_output_tokens", 32_768))
         self.max_attempts = int(getattr(settings, "model_attempts_per_candidate", 3))
 
@@ -404,10 +420,14 @@ class SwarmflowRoleExecutor:
         key = (str(self.store.database.resolve()), self.snapshot.id)
         lock = _RUN_LOCKS.setdefault(key, asyncio.Lock())
         async with lock:
-            self._check_current()
+            current = self._check_current()
+            timeout_seconds = current.budgets.model_timeout_seconds
+            started_at = monotonic()
             for index, model in enumerate(candidates):
                 try:
-                    return await self._candidate(payload, model)
+                    return await self._candidate(
+                        payload, model, timeout_seconds=timeout_seconds, started_at=started_at
+                    )
                 except (RunPaused, RunCancelled, asyncio.CancelledError):
                     raise
                 except Exception as exc:
@@ -427,6 +447,7 @@ class SwarmflowRoleExecutor:
                             }
                         )
                         or not retryable
+                        or monotonic() - started_at >= timeout_seconds
                         or index == len(candidates) - 1
                     ):
                         raise
@@ -448,7 +469,58 @@ class SwarmflowRoleExecutor:
             text = text.replace(self.settings.api_key, "[redacted]")
         return SwarmflowResearchEngine._safe_detail(RuntimeError(text))
 
-    async def _candidate(self, payload: dict[str, Any], model: str) -> dict[str, Any]:
+    @staticmethod
+    def _is_timeout(error: Any) -> bool:
+        if isinstance(error, TimeoutError) or type(error).__name__ in {
+            "APITimeoutError",
+            "ReadTimeout",
+            "WriteTimeout",
+            "ConnectTimeout",
+            "PoolTimeout",
+        }:
+            return True
+        message = str(error).lower()
+        return any(
+            marker in message
+            for marker in (
+                "timed out",
+                "deadline exceeded",
+                "llm stream timeout",
+                "stream frame timeout",
+            )
+        )
+
+    def _timeout_error(self, scope: _RoleCall, *, origin: str) -> ServiceError:
+        if scope.timeout_error is not None:
+            return scope.timeout_error
+        elapsed = round(max(0, monotonic() - scope.started_at), 1)
+        limit = scope.timeout_seconds
+        local_deadline = elapsed >= limit or origin in {"role_deadline", "request_deadline"}
+        # Run language selects the paper language; the application UI is Chinese.
+        message = f"模型等待超时：已等待 {elapsed:g} 秒，上限为 {limit:g} 秒。" + (
+            "请在“设置”中提高“模型等待上限（分钟）”，保存后继续任务。"
+            if local_deadline
+            else "模型服务或连接提前超时，尚未用完本地等待上限。请检查模型服务及网络后继续任务。"
+        )
+        scope.timeout_error = ServiceError("model_timeout", message, 504, True)
+        self._event(
+            "model_timeout",
+            {
+                "role_request_id": scope.request_id,
+                "role": scope.payload["role"],
+                "model": scope.model,
+                "timeout_seconds": limit,
+                "elapsed_seconds": elapsed,
+                "origin": origin,
+                "local_deadline_reached": local_deadline,
+                "provider_requests": scope.attempts,
+            },
+        )
+        return scope.timeout_error
+
+    async def _candidate(
+        self, payload: dict[str, Any], model: str, *, timeout_seconds: float, started_at: float
+    ) -> dict[str, Any]:
         from openjiuwen.agent_teams import InProcessMessager
         from openjiuwen.agent_teams.paths import configure_openjiuwen_home
         from openjiuwen.agent_teams.workflow import WorkflowObserver, run_swarmflow
@@ -462,7 +534,10 @@ class SwarmflowRoleExecutor:
         current = self._check_current()
         _install_callbacks(Runner.callback_framework)
         configure_openjiuwen_home(self.store.data_dir / "openjiuwen")
-        scope = _RoleCall(self, payload, model)
+        scope = _RoleCall(self, payload, model, timeout_seconds, started_at)
+        remaining_seconds = scope.remaining_seconds
+        if remaining_seconds <= 0:
+            raise self._timeout_error(scope, origin="role_deadline")
         abort = AbortSignal()
         self.control.abort_signal = abort
         model_spec = TeamModelConfig(
@@ -470,9 +545,10 @@ class SwarmflowRoleExecutor:
                 client_provider="OpenAI",
                 api_key=self.settings.api_key,
                 api_base=self.settings.api_base,
-                timeout=self.timeout,
+                timeout=remaining_seconds,
                 max_retries=0,
-                stream_first_chunk_timeout=self.timeout,
+                stream_first_chunk_timeout=remaining_seconds,
+                stream_idle_timeout=remaining_seconds,
                 verify_ssl=True,
             ),
             model_request_config=ModelRequestConfig(
@@ -486,7 +562,7 @@ class SwarmflowRoleExecutor:
             update={
                 "enable_task_loop": False,
                 "enable_task_planning": False,
-                "completion_timeout": self.timeout,
+                "completion_timeout": remaining_seconds,
             }
         )
         runtime_id = f"{self.snapshot.id}-r{self.snapshot.active_revision}-{scope.request_id}"
@@ -495,6 +571,7 @@ class SwarmflowRoleExecutor:
         def diagnostic(message: str) -> None:
             if "failed" in message.lower():
                 diagnostics.append(self._safe_error(RuntimeError(message)))
+                del diagnostics[:-8]
 
         def on_event(event: Any) -> None:
             fields = {
@@ -511,11 +588,22 @@ class SwarmflowRoleExecutor:
         async def watch_current() -> None:
             while True:
                 await asyncio.sleep(0.1)
+                self._check_current()
                 if scope.error is not None:
                     raise scope.error
-                self._check_current()
+                if scope.remaining_seconds <= 0:
+                    raise self._timeout_error(scope, origin="role_deadline")
 
         built_model = model_spec.build()
+        self._event(
+            "model_role_started",
+            {
+                "role_request_id": scope.request_id,
+                "role": payload["role"],
+                "model": model,
+                "timeout_seconds": timeout_seconds,
+            },
+        )
         token = _ACTIVE_ROLE.set(scope)
         task = asyncio.create_task(
             run_swarmflow(
@@ -548,18 +636,20 @@ class SwarmflowRoleExecutor:
         watcher = asyncio.create_task(watch_current())
         try:
             done, _ = await asyncio.wait(
-                {task, watcher}, timeout=self.timeout, return_when=asyncio.FIRST_COMPLETED
+                {task, watcher},
+                timeout=scope.remaining_seconds,
+                return_when=asyncio.FIRST_COMPLETED,
             )
             if watcher in done:
                 await watcher
             if task not in done:
-                raise ServiceError(
-                    "model_timeout", "The model role exceeded its deadline.", 504, True
-                )
+                raise self._timeout_error(scope, origin="role_deadline")
             result = await task
             if scope.error:
                 raise scope.error
             self._check_current()
+            if scope.remaining_seconds <= 0:
+                raise self._timeout_error(scope, origin="role_deadline")
             if result is None or scope.last_response is None:
                 detail = diagnostics[-1] if diagnostics else "No model response was produced."
                 raise ServiceError("model_role_failed", detail, 502, True)
@@ -572,8 +662,13 @@ class SwarmflowRoleExecutor:
             return scope.last_response
         except BaseException as exc:
             abort.set("stop")
+            if isinstance(exc, (RunCancelled, RunPaused, asyncio.CancelledError)):
+                raise
             if scope.error is not None:
                 raise scope.error from exc
+            if self._is_timeout(exc):
+                self._check_current()
+                raise self._timeout_error(scope, origin="framework") from exc
             raise
         finally:
             scope.closed = True

@@ -49,7 +49,6 @@ class Settings:
     execution_output_mb: int = 256
     execution_max_output_chars: int = 65536
     max_research_loops: int = 3
-    model_request_timeout_seconds: int = 300
     model_max_output_tokens: int = 32768
     model_attempts_per_candidate: int = 3
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")

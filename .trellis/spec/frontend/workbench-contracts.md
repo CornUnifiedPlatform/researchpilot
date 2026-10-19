@@ -132,7 +132,7 @@ additional release checks.
 
 The task-settings contract is in [backend/task-settings.md](../backend/task-settings.md).
 Use `PATCH /api/runs/{id}/settings` with `expected_settings_version` for mode,
-review-node and all-three-budget edits. Ordinary SSE progress must not reset a
+review-node, cumulative-budget and model-wait-limit edits. Ordinary SSE progress must not reset a
 dirty form or change its settings edit token. Keep drafts keyed by run identity;
 preserve them after validation/conflict errors and require an explicit retry.
 Apply saved snapshots through the same monotonic state-version guard as all other
@@ -149,6 +149,13 @@ Task details have normal tabs: 流程、文献、实验、论文、文件、记�
 Settings and creation share normal labeled mode, review-stage and budget fields.
 Display model calls, tokens and CPU usage/limits as readable data. Derive review
 stage titles/order from the workflow catalog; do not hardcode a second list.
+
+The normal field `模型等待上限（分钟）` maps to
+`budgets.model_timeout_seconds` (strict integer seconds, 60..1800; default 900).
+It controls each model role's wait, not consumed CPU time. Preserve old drafts'
+existing values/version when adding this field from the current saved snapshot;
+old snapshots/configs without it use 900. Validate minute-to-integer-second
+conversion, boundaries, reload and successful save/navigation together.
 
 Use custom neutral white/gray styling, restrained blue, normal 14–16px controls
 and body text, fine dividers and modest corner radii. Remove promotional copy,

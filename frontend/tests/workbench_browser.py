@@ -70,6 +70,7 @@ def waiting(stage_index=0, revision=1):
 
 async def main():
     state = waiting()
+    state["budgets"].pop("model_timeout_seconds", None)  # Pre-upgrade persisted snapshot.
     commands = []
     sse_cursors = []
     creation = []
@@ -108,7 +109,8 @@ async def main():
         elif path == "/api/config/public":
             await fulfill(json={"configured": True, "default_model": "fixture-only", "fallback_models": [],
                                       "datasets": [{"id": "auto", "name": "按课题设计", "description": "生成研究"}],
-                                      "default_budgets": state["budgets"]})
+                                      "default_budgets": state["budgets"],
+                                      "budget_limits": {"max_calls": {"min": 4, "max": 1024}, "max_tokens": {"min": 1000, "max": 10000000}, "cpu_seconds": {"min": 30, "max": 28800}}})
         elif path == "/api/health":
             await fulfill(json={"status": "ok", "framework": "fixture", "version": "browser-test"})
         elif path == "/api/runs" and request.method == "GET":
@@ -198,6 +200,12 @@ async def main():
         await expect(page.locator(".task-title")).to_have_count(0)
         await page.get_by_label("状态", exact=True).select_option("all")
         await page.screenshot(path=str(SCREENSHOTS / "tasks-desktop.png"))
+        # Existing snapshots/config metadata without the new field remain editable.
+        await page.locator(".task-title").click()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await expect(page.get_by_label("模型等待上限（分钟）", exact=True)).to_have_value("15")
+        await page.wait_for_timeout(2100)  # Exercise first reconnect before leaving this run.
+        await page.locator(".back-link").click()
         create_button = page.get_by_role("button", name="新建任务", exact=True)
         await create_button.click()
         await expect(page.locator("#topic-input")).to_be_focused()
@@ -211,11 +219,13 @@ async def main():
         await page.get_by_label("模型调用上限", exact=True).fill("140")
         await page.get_by_label("Token 上限", exact=True).fill("900000")
         await page.get_by_label("CPU 时间上限（分钟）", exact=True).fill("60.5")
+        await expect(page.get_by_label("模型等待上限（分钟）", exact=True)).to_have_value("15")
+        await page.get_by_label("模型等待上限（分钟）", exact=True).fill("16.5")
         await page.get_by_role("button", name="创建任务", exact=True).click()
         await expect(page.locator("#approval-heading")).to_have_text("研究主题")
         assert creation[0]["dataset"] == "auto" and creation[0]["mode"] == "manual"
         assert creation[0]["review_stages"] == ["topic_init", "problem_decompose"]
-        assert creation[0]["budgets"] == {"max_calls": 140, "max_tokens": 900000, "cpu_seconds": 3630}
+        assert creation[0]["budgets"] == {"max_calls": 140, "max_tokens": 900000, "cpu_seconds": 3630, "model_timeout_seconds": 990}
         # Quick mode changes preserve the exact pending approval.
         gate_id = state["pending_approval"]["id"]
         await page.get_by_label("任务运行模式", exact=True).select_option("auto")
@@ -226,6 +236,7 @@ async def main():
         await page.get_by_label("模型调用上限", exact=True).fill("180")
         await page.get_by_label("Token 上限", exact=True).fill("1200000")
         await page.get_by_label("CPU 时间上限（分钟）", exact=True).fill("90.5")
+        await page.get_by_label("模型等待上限（分钟）", exact=True).fill("20.5")
         await page.get_by_role("checkbox", name="1. 研究主题", exact=True).uncheck()
         # Live usage/state updates do not replace drafts or cause settings conflicts.
         state["usage"]["calls"] = 12
@@ -239,12 +250,23 @@ async def main():
         await page.locator(".task-title").click()
         await page.get_by_role("tab", name="设置", exact=True).click()
         await expect(page.get_by_label("CPU 时间上限（分钟）", exact=True)).to_have_value("90.5")
+        await expect(page.get_by_label("模型等待上限（分钟）", exact=True)).to_have_value("20.5")
         # Native integer/range validation prevents malformed requests.
         before_settings = len(settings_commands)
         await page.get_by_label("模型调用上限", exact=True).fill("4.5")
         await page.get_by_role("button", name="保存设置", exact=True).click()
         assert len(settings_commands) == before_settings
         await page.get_by_label("模型调用上限", exact=True).fill("180")
+        timeout_input = page.get_by_label("模型等待上限（分钟）", exact=True)
+        for invalid_timeout in ["0.5", "30.1", ""]:
+            await timeout_input.fill(invalid_timeout)
+            await page.get_by_role("button", name="保存设置", exact=True).click()
+            assert len(settings_commands) == before_settings
+        await timeout_input.fill("1.001")
+        await page.get_by_role("button", name="保存设置", exact=True).click()
+        await expect(page.get_by_role("alert")).to_contain_text("模型等待上限需对应整数秒")
+        assert len(settings_commands) == before_settings
+        await timeout_input.fill("20.5")
         fail_settings = True
         await page.get_by_role("button", name="保存设置", exact=True).click()
         await expect(page.get_by_role("alert")).to_contain_text("测试：保存失败")
@@ -260,13 +282,27 @@ async def main():
         await page.get_by_role("button", name="保留输入并继续编辑", exact=True).click()
         await page.get_by_role("button", name="保存设置", exact=True).click()
         await expect(page.get_by_role("button", name="保存设置", exact=True)).to_be_disabled()
-        assert state["budgets"] == {"max_calls": 180, "max_tokens": 1200000, "cpu_seconds": 5430}
+        assert state["budgets"] == {"max_calls": 180, "max_tokens": 1200000, "cpu_seconds": 5430, "model_timeout_seconds": 1230}
         assert state["usage"]["calls"] == 12 and state["status"] == "waiting_for_user"
         assert state["review_stages"] == ["problem_decompose"] and state["pending_approval"]["id"] == gate_id
         await page.screenshot(path=str(SCREENSHOTS / "settings-desktop.png"))
         await page.reload()
         await page.get_by_role("tab", name="设置", exact=True).click()
         await expect(page.get_by_label("CPU 时间上限（分钟）", exact=True)).to_have_value("90.5")
+        await expect(page.get_by_label("模型等待上限（分钟）", exact=True)).to_have_value("20.5")
+        # Upgrade an old dirty draft using the current task deadline, preserving
+        # its other unsaved inputs and optimistic settings version.
+        old_draft = {"version": state["settings_version"], "dirty": True, "values": {
+            "mode": "auto", "review_stages": ["problem_decompose"],
+            "max_calls": "187", "max_tokens": "1200001", "cpu_minutes": "90.5"}}
+        await page.evaluate("draft => sessionStorage.setItem('researchpilot:settings:ui-fixture', JSON.stringify(draft))", old_draft)
+        await page.reload()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        await expect(page.get_by_label("模型调用上限", exact=True)).to_have_value("187")
+        await expect(page.get_by_label("Token 上限", exact=True)).to_have_value("1200001")
+        await expect(page.get_by_label("模型等待上限（分钟）", exact=True)).to_have_value("20.5")
+        await expect(page.get_by_role("button", name="保存设置", exact=True)).to_be_enabled()
+        await page.get_by_role("button", name="还原", exact=True).click()
         # A successful save must clear its persisted draft even after navigation.
         await page.get_by_label("模型调用上限", exact=True).fill("181")
         hold_settings = True
@@ -444,7 +480,7 @@ async def main():
         await expect(page.locator(".stage-row")).to_have_count(23)
         assert not browser_errors, browser_errors
         await browser.close()
-    print(json.dumps({"result": "passed", "checks": ["task search/status filters", "dialog focus/escape", "create three budgets/review stages", "mode preserves gate", "settings save/conflict/failure", "draft retention across SSE/tabs/navigation", "three viewport stable shell", "auto dataset/manual creation", "8 groups/23 stages", "SSE cursor/no consent", "persistent exact retry", "late snapshot rejected", "resume preserves approval", "PDF selection", "final/history separation", "v2 report-only source/experiment tabs", "final feedback return to revision", "draft/invalidation", "final approval", "390px overflow", "explicit legacy clone"], "screenshots": str(SCREENSHOTS), "evidence_scope": "browser/API contract fixtures only"}, ensure_ascii=False))
+    print(json.dumps({"result": "passed", "checks": ["task search/status filters", "dialog focus/escape", "create/edit model deadline minutes-to-seconds", "old snapshot/config/draft compatibility", "deadline ranges/integer-seconds validation", "create three budgets/review stages", "mode preserves gate", "settings save/conflict/failure", "draft retention across SSE/tabs/navigation", "three viewport stable shell", "auto dataset/manual creation", "8 groups/23 stages", "SSE cursor/no consent", "persistent exact retry", "late snapshot rejected", "resume preserves approval", "PDF selection", "final/history separation", "v2 report-only source/experiment tabs", "final feedback return to revision", "draft/invalidation", "final approval", "390px overflow", "explicit legacy clone"], "screenshots": str(SCREENSHOTS), "evidence_scope": "browser/API contract fixtures only"}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

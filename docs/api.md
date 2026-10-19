@@ -25,7 +25,7 @@ Content-Type: application/json
   "review_stages": [],
   "language": "en",
   "model": "gpt-6-astra",
-  "budgets": {"max_calls": 128, "max_tokens": 800000, "cpu_seconds": 3600}
+  "budgets": {"max_calls": 128, "max_tokens": 800000, "cpu_seconds": 3600, "model_timeout_seconds": 900}
 }
 ```
 
@@ -98,7 +98,7 @@ Content-Type: application/json
   "expected_settings_version": 0,
   "mode": "auto",
   "review_stages": ["experiment_design", "paper_draft"],
-  "budgets": {"max_calls": 160, "max_tokens": 1000000, "cpu_seconds": 5400}
+  "budgets": {"max_calls": 160, "max_tokens": 1000000, "cpu_seconds": 5400, "model_timeout_seconds": 1200}
 }
 ```
 
@@ -115,11 +115,19 @@ also apply to new results when a revision or repair reruns that stage. Manual mo
 retains the selected list for switching back to automatic execution.
 
 Calls are integer limits from 4 to 1,024; tokens from 1,000 to 10,000,000;
-CPU execution/compilation time is integer seconds from 30 to 28,800. Running or
+CPU execution/compilation time is integer seconds from 30 to 28,800;
+`model_timeout_seconds` is an integer from 60 to 1,800 (default 900). Running or
 pausing tasks may raise limits. Queued, paused, waiting or failed tasks may lower
 limits only when consumed usage and unresolved reservations remain covered and
 no active execution would be undercut. Saving does not reset usage, enqueue work,
 resume a failed task or extend an already allocated subprocess timeout.
+
+The model wait limit is per role, including that role's retries/fallbacks, and is
+independent of cumulative budgets. Each new role reads current saved settings;
+an active role retains its deadline. `model_timeout` diagnostics identify elapsed
+seconds, configured limit and origin. Early provider timeouts differ from the
+local deadline and may require provider/network recovery. Old budget JSON missing
+this field reads with the 900-second default.
 
 Completed/cancelled tasks and legacy workflow records reject the new settings
 mutation. Existing records receive an empty review list and settings version zero

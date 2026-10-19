@@ -12,8 +12,10 @@ execution can require exact-result approval at user-selected stages.
 - `RunSnapshot.review_stages` and `settings_version` expose persisted settings.
 - `PATCH /api/runs/{id}/settings` accepts `expected_settings_version` plus one or
   more of `mode`, `review_stages`, `budgets`; returns the resulting snapshot.
-- `budgets` patches `max_calls`, `max_tokens`, `cpu_seconds` using strict integer
-  ranges matching creation. The UI displays CPU minutes; transport uses seconds.
+- `budgets` patches `max_calls`, `max_tokens`, `cpu_seconds` and
+  `model_timeout_seconds` using strict integer ranges matching creation. The UI
+  displays CPU and model-wait minutes; transport uses seconds. The model wait
+  limit is 60..1800 seconds, default 900, and is not cumulative CPU or token usage.
 - SQLite settings changes serialize with stage completion and model reservations.
 
 ## 3. Contracts
@@ -23,6 +25,8 @@ ordinary state version and must not invalidate an unchanged settings form. All
 settings changes increment settings/state versions atomically with an audit event.
 The old token-increase compatibility endpoint must also advance settings version.
 Keep old records readable with empty review stages and zero settings version.
+Normalize old budget JSON through `BudgetInput` before comparing or merging a
+patch: old rows lack `model_timeout_seconds` and inherit 900 seconds.
 
 Read latest settings inside stage completion: manual mode or membership in the
 review list requires a persisted gate for that exact report/execution/revision.
@@ -52,6 +56,15 @@ budget does not retroactively extend an existing subprocess timeout. A clone
 copies v2 review stages and budgets, with a fresh settings version; legacy clones
 start with no selected stages.
 
+Read the model wait limit from current saved settings at each new role call.
+Propagate its deadline through official SDK transport, streaming first/idle
+chunk waits, worker completion and the application's outer wait. The limit
+includes retries/fallbacks within that role; settings changes affect the next
+role and do not extend an already running request. Pause/cancel monitoring stays
+independent and responsive. Timeout errors identify the configured wait limit
+and point users to the model-wait setting. Preserve unknown usage reservations.
+Never use a larger cumulative token/CPU allowance as a model timeout fix.
+
 ## 4. Validation and error matrix
 
 | Condition | Required behavior |
@@ -65,6 +78,8 @@ start with no selected stages.
 | Lower budget under consumed/reserved amount | Reject atomically |
 | Completed/cancelled/legacy mutation | Reject on settings route |
 | Reopen database / service restart | Preserve settings and exact pending gate |
+| Old budget JSON without model deadline | Read and patch with the 900-second default |
+| Model timeout | Recoverable `model_timeout`, actual deadline diagnostic and settings action |
 
 ## 5. Good / base / bad cases
 
@@ -85,6 +100,12 @@ intervention during a live worker: fence its old output, let it exit, preserve t
 new revision's pending approval and then permit a valid limit decrease. Assert failed
 writes change neither settings nor event/version state. Exercise actual HTTP DTOs
 and client forms in addition to storage tests.
+
+Verify model deadline propagation at the actual framework/SDK boundary, settings
+refresh between roles, prompt cancellation and no late-output acceptance. A
+controlled transport proves deadline mechanics; record a separate real-provider
+recovery for a reported production failure. Passing budget-form fixtures alone
+does not prove that the failed provider role can finish.
 
 ## 7. Wrong versus correct
 

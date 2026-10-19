@@ -56,6 +56,7 @@ TERMINAL_STATUSES = {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
 CallLimit = Annotated[int, Field(strict=True, ge=4, le=1_024)]
 TokenLimit = Annotated[int, Field(strict=True, ge=1_000, le=10_000_000)]
 CpuLimit = Annotated[int, Field(strict=True, ge=30, le=28_800)]
+ModelTimeoutLimit = Annotated[int, Field(strict=True, ge=60, le=1_800)]
 ReviewStages = Annotated[list[str], AfterValidator(canonical_review_stages)]
 
 
@@ -65,6 +66,7 @@ class BudgetInput(BaseModel):
     max_calls: CallLimit = 128
     max_tokens: TokenLimit = 800_000
     cpu_seconds: CpuLimit = 3_600
+    model_timeout_seconds: ModelTimeoutLimit = 900
 
 
 def budget_limits() -> dict[str, dict[str, int]]:
@@ -80,6 +82,7 @@ class BudgetPatch(BaseModel):
     max_calls: CallLimit | None = None
     max_tokens: TokenLimit | None = None
     cpu_seconds: CpuLimit | None = None
+    model_timeout_seconds: ModelTimeoutLimit | None = None
 
     @model_validator(mode="after")
     def require_limits(self) -> BudgetPatch:

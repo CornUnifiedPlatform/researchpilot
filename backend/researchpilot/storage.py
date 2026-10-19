@@ -416,7 +416,7 @@ class SQLiteStore:
             previous = {
                 "mode": row["mode"],
                 "review_stages": _unjson(row["review_stages_json"], []),
-                "budgets": _unjson(row["budgets_json"], {}),
+                "budgets": BudgetInput.model_validate_json(row["budgets_json"]).model_dump(),
             }
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_settings_version"})
             updated = {**previous, **changes}
@@ -498,7 +498,7 @@ class SQLiteStore:
                 raise KeyError(run_id)
             if row["status"] not in allowed_statuses:
                 raise ValueError("run status does not allow a budget increase")
-            budgets = _unjson(row["budgets_json"], {})
+            budgets = BudgetInput.model_validate_json(row["budgets_json"]).model_dump()
             previous_max_tokens = int(budgets.get("max_tokens", 0))
             if max_tokens <= previous_max_tokens:
                 raise ValueError("new token budget must exceed the current maximum")

@@ -6,6 +6,7 @@ import inspect
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from time import monotonic
 
 import pytest
 from openjiuwen.core.foundation.llm.call_scope import LlmCallScope
@@ -23,13 +24,19 @@ from researchpilot.agents.role_executor import (
     _validate_payload,
 )
 from researchpilot.config import DEFAULT_MODEL, Settings
-from researchpilot.schemas import RunCreate
-from researchpilot.service import ResearchService, RunCancelled, RunControl, ServiceError
+from researchpilot.schemas import RunCreate, RunSettingsPatch
+from researchpilot.service import ResearchService, RunCancelled, RunControl, RunPaused, ServiceError
 from researchpilot.storage import SQLiteStore
 
 
 def make_executor(
-    tmp_path: Path, *, fallback=(), budgets=None, model="research-model", reasoning_effort="xhigh"
+    tmp_path: Path,
+    *,
+    fallback=(),
+    budgets=None,
+    model="research-model",
+    reasoning_effort="xhigh",
+    language="en",
 ):
     settings = Settings(
         project_root=tmp_path,
@@ -42,7 +49,11 @@ def make_executor(
     store = SQLiteStore(settings)
     service = ResearchService(settings, store=store, engine=object())
     snapshot = store.create_run(
-        RunCreate(topic="Compare reproducible CPU research methods", budgets=budgets or {}),
+        RunCreate(
+            topic="Compare reproducible CPU research methods",
+            budgets=budgets or {},
+            language=language,
+        ),
         requested_model=model,
     )
     assert store.claim_run(snapshot.id)
@@ -162,6 +173,164 @@ async def test_json_mode_is_provider_format_and_truncation_is_preserved(tmp_path
     assert provider.calls[0]["tools"] is None
 
 
+async def test_saved_timeout_reaches_framework_and_refreshes_only_at_next_role(
+    tmp_path, provider, monkeypatch
+):
+    from openjiuwen.agent_teams import workflow
+
+    executor = make_executor(tmp_path, budgets={"model_timeout_seconds": 600})
+    original = workflow.run_swarmflow
+    specifications = []
+
+    async def observe(*args, **kwargs):
+        worker = kwargs["worker_base_spec"]
+        specifications.append(worker)
+        # These diagnostic words are not a timeout exception or control signal.
+        kwargs["log_sink"]("failed experiment timeout condition discussed in paper")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(workflow, "run_swarmflow", observe)
+    provider.wait = asyncio.Event()
+    first = asyncio.create_task(executor.chat(request()))
+    await asyncio.wait_for(provider.started.wait(), 15)
+    executor.store.update_settings(
+        executor.snapshot.id,
+        RunSettingsPatch(expected_settings_version=0, budgets={"model_timeout_seconds": 1200}),
+    )
+    provider.wait.set()
+    assert (await first)["content"] == provider.content
+    assert (await executor.chat(request()))["content"] == provider.content
+    assert executor.snapshot.budgets.model_timeout_seconds == 600  # intentionally old snapshot
+    assert len(specifications) == len(provider.calls) == 2
+    for spec, call, limit in zip(specifications, provider.calls, (600, 1200), strict=True):
+        config = spec.model.model_client_config
+        assert limit - 10 < config.timeout <= limit
+        assert config.stream_first_chunk_timeout == config.timeout
+        assert config.stream_idle_timeout == config.timeout
+        assert spec.completion_timeout == config.timeout
+        assert limit - 10 < call["timeout"] <= config.timeout
+    starts = [
+        event.payload["timeout_seconds"]
+        for event in executor.store.events_after(executor.snapshot.id)
+        if event.kind == "model_role_started"
+    ]
+    assert starts == [600, 1200]
+
+
+async def test_early_provider_timeout_has_distinct_action_and_preserves_unknown_usage(
+    tmp_path, monkeypatch
+):
+    import httpx
+    from openai import APITimeoutError
+    from openai.resources.chat.completions import AsyncCompletions
+
+    executor = make_executor(tmp_path, budgets={"model_timeout_seconds": 900})
+    calls = []
+
+    async def create(self, **kwargs):
+        calls.append(kwargs)
+        raise APITimeoutError(request=httpx.Request("POST", "https://test.invalid/v1"))
+
+    monkeypatch.setattr(AsyncCompletions, "create", create)
+    with pytest.raises(ServiceError) as caught:
+        await asyncio.wait_for(executor.chat(request()), 15)
+    assert caught.value.code == "model_timeout"
+    assert "尚未用完本地等待上限" in caught.value.message
+    assert "请检查模型服务及网络" in caught.value.message
+    assert "提高" not in caught.value.message
+    assert len(calls) == 1
+    timeout = next(
+        event
+        for event in executor.store.events_after(executor.snapshot.id)
+        if event.kind == "model_timeout"
+    )
+    assert timeout.payload["origin"] == "model_transport"
+    assert timeout.payload["local_deadline_reached"] is False
+    with executor.store._connection() as connection:
+        call = connection.execute("SELECT tokens,reserved_tokens FROM model_calls").fetchone()
+    assert call["tokens"] is None and call["reserved_tokens"] > 0
+
+
+def test_timeout_setting_words_are_not_timeout_failures():
+    assert not SwarmflowRoleExecutor._is_timeout("Invalid timeout parameter in experiment")
+    assert SwarmflowRoleExecutor._is_timeout(TimeoutError())
+
+
+async def test_fallback_and_retries_share_one_role_deadline(tmp_path, provider, monkeypatch):
+    from researchpilot.agents import role_executor
+
+    executor = make_executor(
+        tmp_path, fallback=("fallback-model",), budgets={"model_timeout_seconds": 900}
+    )
+    clock_offset = 0
+    monkeypatch.setattr(role_executor, "monotonic", lambda: monotonic() + clock_offset)
+    original = provider.response
+
+    async def response(kwargs):
+        nonlocal clock_offset
+        if kwargs["model"] == "research-model":
+            provider.calls.append(copy.deepcopy(kwargs))
+            clock_offset += 100
+            raise RuntimeError("model not found")
+        return await original(kwargs)
+
+    monkeypatch.setattr(provider, "response", response)
+    result = await executor.chat(request())
+    assert result["model"] == "fallback-model-actual"
+    assert provider.calls[-1]["model"] == "fallback-model"
+    assert len(provider.calls) >= 2
+    for index, call in enumerate(provider.calls):
+        # Existing framework backoff also consumes the same wall-clock allowance.
+        assert 840 - index * 100 < call["timeout"] <= 900 - index * 100
+
+
+async def test_timed_out_closed_scope_accepts_only_late_usage_once(tmp_path):
+    from openjiuwen.core.runner.callback import AbortError
+
+    executor = make_executor(tmp_path)
+    with active_scope(executor) as scope:
+        await observed_input("timed-out-request")
+        scope.error = executor._timeout_error(scope, origin="role_deadline")
+        scope.closed = True
+        executor.store.finish_model_call(executor.snapshot.id, "timed-out-request", tokens=None)
+        await observed_response("timed-out-request", 70)
+        await observed_response("timed-out-request", 70)
+        with pytest.raises(AbortError):
+            await observed_input("late-retry")
+    run = executor.store.get_snapshot(executor.snapshot.id)
+    assert run.usage["calls"] == 1
+    assert run.usage["tokens"] == 70
+    assert run.artifacts == []
+    assert run.deliverables.status != "ready"
+
+
+async def test_response_after_role_deadline_is_billed_but_never_returned(
+    tmp_path, provider, monkeypatch
+):
+    from researchpilot.agents import role_executor
+
+    executor = make_executor(tmp_path, budgets={"model_timeout_seconds": 60})
+    clock_offset = 0
+    monkeypatch.setattr(role_executor, "monotonic", lambda: monotonic() + clock_offset)
+    original = provider.response
+
+    async def response(kwargs):
+        nonlocal clock_offset
+        measured = await original(kwargs)
+        clock_offset = 61
+        return measured
+
+    monkeypatch.setattr(provider, "response", response)
+    with pytest.raises(ServiceError) as caught:
+        await executor.chat(request())
+    assert caught.value.code == "model_timeout"
+    run = executor.store.get_snapshot(executor.snapshot.id)
+    assert run.usage["calls"] == 1
+    assert run.usage["tokens"] == 40
+    assert run.artifacts == []
+    assert run.deliverables.status != "ready"
+
+
 @pytest.mark.parametrize("effort", ["xhigh", "high"])
 async def test_model_and_reasoning_reach_actual_sdk_boundary(tmp_path, monkeypatch, effort):
     from openai.resources.chat.completions import AsyncCompletions
@@ -185,36 +354,53 @@ async def test_model_and_reasoning_reach_actual_sdk_boundary(tmp_path, monkeypat
                 yield ChatCompletionChunk(
                     **common,
                     object="chat.completion.chunk",
-                    choices=[{
-                        "index": 0, "delta": {"content": "Complete result."},
-                        "finish_reason": "stop",
-                    }],
+                    choices=[
+                        {
+                            "index": 0,
+                            "delta": {"content": "Complete result."},
+                            "finish_reason": "stop",
+                        }
+                    ],
                 )
 
             return chunks()
         return ChatCompletion(
             **common,
             object="chat.completion",
-            choices=[{
-                "index": 0,
-                "message": {"role": "assistant", "content": "Complete result."},
-                "finish_reason": "stop",
-            }],
+            choices=[
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "Complete result."},
+                    "finish_reason": "stop",
+                }
+            ],
         )
 
     monkeypatch.setattr(AsyncCompletions, "create", create)
-    executor = make_executor(tmp_path, model=DEFAULT_MODEL, reasoning_effort=effort)
+    executor = make_executor(
+        tmp_path,
+        model=DEFAULT_MODEL,
+        reasoning_effort=effort,
+        budgets={"model_timeout_seconds": 1200},
+    )
     result = await executor.chat(request())
     assert result["content"] == "Complete result."
     assert len(calls) == 1
     assert calls[0]["model"] == "gpt-5.6-terra"
     assert calls[0]["reasoning_effort"] == effort
+    assert 1190 < calls[0]["timeout"] <= 1200
     assert "session" not in calls[0]
 
 
 @contextmanager
 def active_scope(executor, payload=None, model="research-model"):
-    scope = _RoleCall(executor, _validate_payload(payload or request(), 32_768), model)
+    scope = _RoleCall(
+        executor,
+        _validate_payload(payload or request(), 32_768),
+        model,
+        executor.snapshot.budgets.model_timeout_seconds,
+        monotonic(),
+    )
     token = _ACTIVE_ROLE.set(scope)
     try:
         yield scope
@@ -348,13 +534,17 @@ async def test_failed_request_releases_reservation_and_redacts_diagnostic(tmp_pa
     assert executor.settings.api_key not in str(events[0].payload)
 
 
-async def test_cancellation_stops_actual_framework_provider_work(tmp_path, provider):
-    executor = make_executor(tmp_path)
+@pytest.mark.parametrize("pause", [False, True])
+async def test_cancellation_stops_actual_framework_provider_work(tmp_path, provider, pause):
+    executor = make_executor(tmp_path, budgets={"model_timeout_seconds": 1800})
     provider.wait = asyncio.Event()
     pending = asyncio.create_task(executor.chat(request()))
     await asyncio.wait_for(provider.started.wait(), 15)
-    executor.control.request_cancel()
-    with pytest.raises(RunCancelled):
+    if pause:
+        executor.control.request_pause()
+    else:
+        executor.control.request_cancel()
+    with pytest.raises(RunPaused if pause else RunCancelled):
         await asyncio.wait_for(pending, 8)
     await asyncio.wait_for(provider.cancelled.wait(), 1)
     assert len(provider.calls) == 1
@@ -367,13 +557,43 @@ async def test_cancellation_stops_actual_framework_provider_work(tmp_path, provi
     ]
 
 
-async def test_deadline_is_bounded_and_does_not_report_success(tmp_path, provider):
-    executor = make_executor(tmp_path)
-    executor.timeout = 0.4
+@pytest.mark.parametrize("language", ["en", "zh"])
+async def test_deadline_is_bounded_and_does_not_report_success(
+    tmp_path, provider, monkeypatch, language
+):
+    from researchpilot.agents import role_executor
+
+    executor = make_executor(tmp_path, budgets={"model_timeout_seconds": 60}, language=language)
+    clock_offset = 0
+    monkeypatch.setattr(role_executor, "monotonic", lambda: monotonic() + clock_offset)
     provider.wait = asyncio.Event()
+    pending = asyncio.create_task(executor.chat(request()))
+    await asyncio.wait_for(provider.started.wait(), 15)
+    clock_offset = 61
     with pytest.raises(ServiceError) as caught:
-        await asyncio.wait_for(executor.chat(request()), 8)
-    assert caught.value.code in {"model_timeout", "model_role_failed"}
+        await asyncio.wait_for(pending, 8)
+    assert caught.value.code == "model_timeout"
+    assert "60" in caught.value.message
+    assert "模型等待上限（分钟）" in caught.value.message
+    events = [
+        event
+        for event in executor.store.events_after(executor.snapshot.id)
+        if event.kind == "model_timeout"
+    ]
+    assert len(events) == 1
+    assert events[0].payload["timeout_seconds"] == 60
+    assert events[0].payload["elapsed_seconds"] >= 61
+    assert "messages" not in events[0].payload
+    assert executor.settings.api_key not in str(events[0].payload)
+    with executor.store._connection() as connection:
+        call = connection.execute("SELECT * FROM model_calls").fetchone()
+    assert call["finished"] == 1
+    assert call["tokens"] is None
+    assert call["reserved_tokens"] > 0
+    snapshot = executor.store.get_snapshot(executor.snapshot.id)
+    assert snapshot.usage["calls"] == 1
+    assert snapshot.usage["tokens"] == 0
+    assert snapshot.deliverables.status != "ready"
     assert executor.control.abort_signal is None
     assert not [
         task

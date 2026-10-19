@@ -12,7 +12,10 @@ function read(run: RunSnapshot): Draft {
   try {
     const saved = JSON.parse(sessionStorage.getItem(keyFor(run.id)) ?? "null") as Draft | null;
     if (saved?.dirty && Number.isSafeInteger(saved.version) && saved.values && ["auto", "manual"].includes(saved.values.mode)
-      && Array.isArray(saved.values.review_stages) && [saved.values.max_calls, saved.values.max_tokens, saved.values.cpu_minutes].every((value) => typeof value === "string")) return saved;
+      && Array.isArray(saved.values.review_stages) && [saved.values.max_calls, saved.values.max_tokens, saved.values.cpu_minutes].every((value) => typeof value === "string")
+      && (saved.values.model_timeout_minutes === undefined || typeof saved.values.model_timeout_minutes === "string")) {
+      return { ...saved, values: { ...saved.values, model_timeout_minutes: saved.values.model_timeout_minutes ?? fromRun(run).values.model_timeout_minutes } };
+    }
   } catch { /* A damaged or unavailable draft does not prevent reading the task. */ }
   return fromRun(run);
 }

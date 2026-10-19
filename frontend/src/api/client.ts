@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  BudgetLimits,
   CommandResult,
   StageDecision,
   WorkflowCatalog,
@@ -87,7 +88,7 @@ export const api = {
     language: "en" | "zh";
     review_stages: string[];
     model: string;
-    budgets: { max_calls: number; max_tokens: number; cpu_seconds: number };
+    budgets: BudgetLimits;
   }) =>
     request<RunSnapshot>("/api/runs", {
       method: "POST",

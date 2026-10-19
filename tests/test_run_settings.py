@@ -347,7 +347,12 @@ def test_cloning_copies_current_settings_into_fresh_version(store, monkeypatch, 
             topic="Cloned research settings",
             mode="manual",
             review_stages=["paper_draft"],
-            budgets={"max_calls": 24, "max_tokens": 30000, "cpu_seconds": 180},
+            budgets={
+                "max_calls": 24,
+                "max_tokens": 30000,
+                "cpu_seconds": 180,
+                "model_timeout_seconds": 1200,
+            },
         ),
         "fixture",
         workflow_version=version,
@@ -362,6 +367,7 @@ def test_cloning_copies_current_settings_into_fresh_version(store, monkeypatch, 
     assert clone.parent_run_id == run.id
     assert clone.settings_version == 0
     assert clone.budgets == run.budgets
+    assert clone.budgets.model_timeout_seconds == 1200
     assert clone.review_stages == ([] if version == LEGACY_WORKFLOW_VERSION else ["paper_draft"])
 
 
@@ -392,3 +398,67 @@ def test_creation_and_settings_require_strict_integer_limits(bad):
 def test_settings_reject_empty_null_unknown_or_out_of_range_changes(change):
     with pytest.raises(ValidationError):
         RunSettingsPatch(expected_settings_version=0, **change)
+
+
+@pytest.mark.parametrize("bad", [True, 60.0, 60.5, "900", None, float("inf"), 59, 1801])
+def test_model_timeout_requires_strict_bounded_integer(bad):
+    with pytest.raises(ValidationError):
+        RunCreate(topic="Invalid timeout limit", budgets={"model_timeout_seconds": bad})
+    with pytest.raises(ValidationError):
+        RunSettingsPatch(expected_settings_version=0, budgets={"model_timeout_seconds": bad})
+
+
+def test_old_budget_json_gets_default_and_normalizes_on_settings_write(store):
+    run = new_run(store)
+    old_limits = {"max_calls": 24, "max_tokens": 30000, "cpu_seconds": 180}
+    store.update_run(run.id, budgets=old_limits, status="failed")
+    before = store.get_snapshot(run.id)
+    assert before.budgets.model_timeout_seconds == 900
+    changed = update(store, run.id, budgets={"model_timeout_seconds": 1200})
+    assert changed.status == "failed"
+    assert changed.settings_version == 1
+    assert changed.usage == before.usage
+    assert changed.active_revision == before.active_revision
+    assert changed.budgets.model_dump() == {**old_limits, "model_timeout_seconds": 1200}
+    assert SQLiteStore(store.settings).get_snapshot(run.id).budgets == changed.budgets
+    assert json.loads(store.get_row(run.id)["budgets_json"])["model_timeout_seconds"] == 1200
+    stale = RunSettingsPatch(
+        expected_settings_version=0, mode="auto", budgets={"model_timeout_seconds": 1800}
+    )
+    with pytest.raises(WorkflowConflict) as caught:
+        store.update_settings(run.id, stale)
+    assert caught.value.code == "settings_conflict"
+    assert store.get_snapshot(run.id) == changed
+
+
+def test_timeout_limit_obeys_live_guards_but_is_not_cumulative_usage(store):
+    run = new_run(store)
+    store.update_run(
+        run.id,
+        budgets={"max_calls": 128, "max_tokens": 800000, "cpu_seconds": 3600},
+        status="running",
+    )
+    before = store.get_snapshot(run.id)
+    with pytest.raises(WorkflowConflict) as caught:
+        update(store, run.id, mode="auto", budgets={"model_timeout_seconds": 600})
+    assert caught.value.code == "budget_reduction_requires_pause"
+    assert store.get_snapshot(run.id) == before
+    raised = update(store, run.id, budgets={"model_timeout_seconds": 1800})
+    assert raised.status == "running"
+    store.update_run(run.id, status="failed")
+    store.add_usage(run.id, cpu_seconds=2000)
+    changed = update(store, run.id, budgets={"model_timeout_seconds": 60})
+    assert changed.budgets.model_timeout_seconds == 60
+    assert changed.usage["cpu_seconds"] == 2000
+    assert changed.status == "failed"
+
+
+def test_compatibility_budget_write_normalizes_old_model_timeout(store):
+    run = new_run(store)
+    store.update_run(
+        run.id, budgets={"max_calls": 24, "max_tokens": 30000, "cpu_seconds": 180}, status="failed"
+    )
+    store.increase_token_budget(run.id, 40000)
+    saved = json.loads(store.get_row(run.id)["budgets_json"])
+    assert saved["model_timeout_seconds"] == 900
+    assert saved["max_tokens"] == 40000
