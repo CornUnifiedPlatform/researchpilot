@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 5
+- **Total Sessions**: 6
 - **Last Active**: 2026-10-19
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~141 | Active |
+| `journal-1.md` | ~164 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 6 | 2026-10-19 | Shadcn research workbench rebuild | `fad4c9f`, `704ea45` | `feat/shadcn-workbench` |
 | 5 | 2026-10-19 | Model deadline repair and real Huber stage recovery | `3e2d3ae` | `fix/model-deadline-recovery` |
 | 4 | 2026-10-18 | Task controls and research workbench redesign | `000a873` | `feat/task-controls-ui-redesign` |
 | 3 | 2026-10-18 | Research workflow redesign and persistent services | `b499742` | `feat/research-workflow-redesign` |

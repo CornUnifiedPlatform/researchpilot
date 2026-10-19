@@ -139,3 +139,26 @@ Added saved per-role model wait limit (default15 minutes, range1–30), propagat
 ### Status
 
 [OK] **Completed**
+
+
+## Session 6: Shadcn research workbench rebuild
+<!-- trellis-session: v=2 fp=64339b100bd2f36b -->
+
+**Date**: 2026-10-19
+**Task**: Shadcn research workbench rebuild
+**Branch**: `feat/shadcn-workbench`
+
+### Summary
+
+Rebuilt the frontend using official shadcn sidebar-07 and React18-compatible Radix primitives with Tailwind4. Preserved research modes, exact approvals, budgets, reports and downloads. Both full browser configurations passed32scenario groups; public desktop/mobile checks and file hashes passed. Deployed frontend only; API PID720889 and all5research states unchanged. Documented source/license and dialog focus/Escape contracts.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `fad4c9f` | feat: rebuild research workbench with shadcn UI |
+| `704ea45` | docs: record shadcn workbench deployment validation |
+
+### Status
+
+[OK] **Completed**
