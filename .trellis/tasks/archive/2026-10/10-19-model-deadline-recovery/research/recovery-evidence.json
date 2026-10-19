@@ -1,0 +1,68 @@
+{
+  "run_id": "22c963d8e2ff4a06953a1298b26df3fd",
+  "execution_id": "af297002e3b54f96ae39e738f24d1ccc",
+  "status": "waiting_for_user",
+  "pending_approval": {
+    "id": "93a5732732be495487d45b99b282297c",
+    "stage": "hypothesis_gen",
+    "execution_id": "af297002e3b54f96ae39e738f24d1ccc",
+    "report_id": "bc956e547e2444298252c7bc7c1e34a5",
+    "revision_id": 1,
+    "candidate_id": null,
+    "status": "pending",
+    "created_at": "2026-10-19T03:21:13.332699Z",
+    "resolved_at": null
+  },
+  "usage": {
+    "calls": 39,
+    "tokens": 423007,
+    "cpu_seconds": 0
+  },
+  "budgets": {
+    "max_calls": 128,
+    "max_tokens": 800000,
+    "cpu_seconds": 3600,
+    "model_timeout_seconds": 900
+  },
+  "created_at": "2026-10-19T02:44:12.600508+00:00",
+  "finished_at": "2026-10-19T03:21:13.332437+00:00",
+  "role_durations": [
+    {
+      "role_request_id": "d0e9ad718fa447f1bc9b9646a4fb79f0",
+      "elapsed_seconds": 189.248
+    },
+    {
+      "role_request_id": "84640e4815c8495ebccd5294c01202cf",
+      "elapsed_seconds": 533.084
+    },
+    {
+      "role_request_id": "bad73ffbc39d48fc9c9c278fd4d3c1de",
+      "elapsed_seconds": 595.527
+    },
+    {
+      "role_request_id": "93a2ed1f0a8448f3a6b4004916fee906",
+      "elapsed_seconds": 603.825
+    }
+  ],
+  "model_calls": 4,
+  "model_receipts": 4,
+  "measured_tokens": 94865,
+  "unknown_new_usage": 0,
+  "preserved_artifacts": 184,
+  "report_checks": [
+    {
+      "name": "scientific_output_contract",
+      "status": "passed",
+      "detail": ">=2 falsifiable research hypotheses"
+    }
+  ],
+  "stage_files": [
+    "perspectives",
+    "stage-result.json",
+    "hypotheses.md",
+    "core-provenance.json",
+    "port-receipts.jsonl",
+    "port-receipts.json",
+    "novelty_report.json"
+  ]
+}

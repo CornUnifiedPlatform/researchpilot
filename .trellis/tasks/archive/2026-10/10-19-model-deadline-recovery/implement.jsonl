@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/workflow-v2.md", "reason": "Model runtime and evidence invariants"}
+{"file": ".trellis/spec/backend/task-settings.md", "reason": "Atomic versioned settings and budget rules"}
+{"file": ".trellis/spec/backend/research-contracts.md", "reason": "Accounting and real framework execution"}
+{"file": ".trellis/spec/frontend/workbench-contracts.md", "reason": "Forms, draft preservation and shell behavior"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Trace saved limits end to end"}
