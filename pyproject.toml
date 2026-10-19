@@ -32,6 +32,7 @@ dev = [
   "python-pptx>=1.0,<2",
   "Pillow>=10,<13",
   "playwright>=1.48,<2",
+  "markdown-it-py>=3,<5",
 ]
 
 [build-system]

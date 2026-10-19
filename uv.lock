@@ -3097,6 +3097,7 @@ dependencies = [
 
 [package.optional-dependencies]
 dev = [
+    { name = "markdown-it-py" },
     { name = "pillow" },
     { name = "playwright" },
     { name = "pytest" },
@@ -3109,6 +3110,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", specifier = ">=0.27,<0.29" },
+    { name = "markdown-it-py", marker = "extra == 'dev'", specifier = ">=3,<5" },
     { name = "matplotlib", specifier = ">=3.8,<4" },
     { name = "numpy", specifier = ">=1.26,<3" },
     { name = "openjiuwen", specifier = "==0.1.19" },

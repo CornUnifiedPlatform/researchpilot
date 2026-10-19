@@ -1,20 +1,27 @@
 import { useState } from "react";
-import { Activity, ArrowDownToLine, ArrowRight, BookOpen, ChevronDown, FileCode2, FileText, FlaskConical, FolderOpen } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Activity, ArrowDownToLine, ArrowUpRight, BookOpen, ChevronDown, FileCode2, FileText, FlaskConical, FolderOpen } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { resolveApiUrl } from "../api/client";
 import type { ArtifactRecord, ResearchEvent, RunSnapshot, StageKey, StageStatus } from "../api/types";
 import { StageReportView } from "./StageReport";
 import { PaperDelivery, ExportButton } from "./Deliverables";
+import { MarkdownContent } from "./MarkdownContent";
+
+const sectionClass = "mx-auto w-full min-w-0 max-w-5xl space-y-6 p-4 md:p-6";
+const headingClass = "flex flex-wrap items-center justify-between gap-3";
 
 export function StageContents({ run, stage }: { run: RunSnapshot; stage: StageKey }) {
   switch (stage) {
     case "brief": return <StageObject value={run.brief} empty="课题梳理尚未生成。" />;
-    case "literature": return run.sources.length ? <SourceCompactList sources={run.sources.slice(0, 3)} /> : <StageEmpty text="文献来源将在检索完成后显示。" />;
+    case "literature": return run.sources.length ? <SourceCompactList sources={run.sources} /> : <StageEmpty text="文献来源将在检索完成后显示。" />;
     case "plan": return <PlanSummary run={run} />;
     case "experiment": return <ExperimentSnapshot run={run} />;
     case "analysis": return <StageObject value={run.analysis} empty="分析结果尚未生成。" />;
-    case "writing": return run.paper_markdown ? <div className="mini-paper markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{run.paper_markdown.slice(0, 1700)}</ReactMarkdown>{run.paper_markdown.length > 1700 && <span className="content-truncated">…</span>}</div> : <StageEmpty text="论文草稿将在写作阶段生成。" />;
+    case "writing": return run.paper_markdown ? <MarkdownContent>{run.paper_markdown}</MarkdownContent> : <StageEmpty text="论文草稿将在写作阶段生成。" />;
     case "review": return <StageObject value={run.review} empty="证据核查将在论文生成后开始。" />;
     case "export": return <ArtifactPreview artifacts={run.artifacts} />;
     default: return <StageEmpty text="暂无阶段报告" />;
@@ -24,7 +31,6 @@ export function StageContents({ run, stage }: { run: RunSnapshot; stage: StageKe
 function PlanSummary({ run }: { run: RunSnapshot }) {
   const plan = asRecord(run.plan);
   if (!plan) return <StageEmpty text="研究方案尚未生成。" />;
-
   const datasetId = typeof plan.dataset === "string" ? plan.dataset : run.dataset;
   const models = stringValues(plan.models);
   const sampleFractions = numberValues(plan.sample_fractions);
@@ -33,10 +39,7 @@ function PlanSummary({ run }: { run: RunSnapshot }) {
   const seeds = numberValues(plan.seeds);
   const testSize = numberValue(plan.test_size);
   const targetColumn = typeof plan.target_column === "string" ? plan.target_column.trim() : "";
-  const fields: { label: string; value: string }[] = [
-    { label: "数据集", value: datasetLabel(null, datasetId) },
-  ];
-
+  const fields: { label: string; value: string }[] = [{ label: "数据集", value: datasetLabel(null, datasetId) }];
   if (models.length) fields.push({ label: "比较模型", value: models.map(modelLabel).join("、") });
   if (sampleFractions.length) fields.push({ label: "训练样本比例", value: sampleFractions.map(formatPercent).join("、") });
   if (missingRates.length) fields.push({ label: "模拟缺失率", value: missingRates.map(formatPercent).join("、") });
@@ -44,164 +47,91 @@ function PlanSummary({ run }: { run: RunSnapshot }) {
   if (seeds.length) fields.push({ label: "随机种子", value: seeds.join("、") });
   if (testSize !== null) fields.push({ label: "留出测试集", value: formatPercent(testSize) });
   if (targetColumn) fields.push({ label: "目标列", value: targetColumn });
-
-  return (
-    <div className="experiment-digest plan-digest">
-      <div className="experiment-facts plan-facts" aria-label="实验方案摘要">
-        {fields.map((field) => <div className="experiment-fact" key={field.label}><span>{field.label}</span><strong>{field.value}</strong></div>)}
-      </div>
-    </div>
-  );
+  return <dl className="divide-y rounded-md border px-4 text-sm" aria-label="实验方案摘要">{fields.map((field) => <div className="grid gap-1 py-3 sm:grid-cols-[150px_1fr] sm:gap-4" key={field.label}><dt className="text-muted-foreground">{field.label}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{field.value}</dd></div>)}</dl>;
 }
 
 function StageObject({ value, empty }: { value: unknown; empty: string }) {
   if (value === null || value === undefined) return <StageEmpty text={empty} />;
   const record = asRecord(value);
-  if (!record || !Object.keys(record).length) return <div className="stage-object-text">{formatValue(value)}</div>;
-  const entries = Object.entries(record).filter(([key]) => !key.startsWith("_")).slice(0, 8);
-  return <div className="object-fields">{entries.map(([key, item]) => <div className="object-field" key={key}><span>{humanizeKey(key)}</span><div>{renderValue(item)}</div></div>)}</div>;
+  if (!record || !Object.keys(record).length) return <MarkdownContent>{formatValue(value)}</MarkdownContent>;
+  const entries = Object.entries(record).filter(([key]) => !key.startsWith("_"));
+  return <dl className="divide-y">{entries.map(([key, item]) => <div className="space-y-2 py-4 first:pt-0" key={key}><dt className="text-sm font-medium">{humanizeKey(key)}</dt><dd className="min-w-0"><MarkdownContent>{formatValue(item)}</MarkdownContent></dd></div>)}</dl>;
 }
 
 function StageEmpty({ text }: { text: string }) {
-  return <div className="stage-empty"><p>{text}</p></div>;
+  return <p className="stage-empty py-8 text-sm text-muted-foreground">{text}</p>;
 }
 
 function ExperimentSnapshot({ run }: { run: RunSnapshot }) {
   const experiment = asRecord(run.experiments);
   if (!experiment) return <StageEmpty text="实验结果将在 CPU 执行后显示。" />;
   const summary = objectRows(experiment.summary);
-  return (
-    <div className="experiment-snapshot">
-      <ExperimentDigest experiment={experiment} datasetId={run.dataset} />
-      {summary.length > 0 && (
-        <div className="results-table-wrap">
-          <div className="table-caption"><span>按种子汇总的条件均值</span><span>显示前 {Math.min(4, summary.length)} / {summary.length} 项</span></div>
-          <ExperimentSummaryTable rows={summary.slice(0, 4)} compact />
-        </div>
-      )}
-      <ExperimentRecordsLink artifact={findExperimentResultsArtifact(run.artifacts)} />
-    </div>
-  );
+  return <div className="experiment-snapshot min-w-0 space-y-5"><ExperimentDigest experiment={experiment} datasetId={run.dataset} />{summary.length > 0 && <div className="min-w-0 space-y-3"><h3 className="text-base font-medium">按种子汇总的条件均值</h3><ExperimentSummaryTable rows={summary} /></div>}<ExperimentRecordsLink artifact={findExperimentResultsArtifact(run.artifacts)} /></div>;
 }
 
 function InterventionHistory({ run }: { run: RunSnapshot }) {
   if (!run.interventions.length) return null;
   const interventions = [...run.interventions].reverse();
   const runEnded = ["completed", "failed", "cancelled"].includes(run.status);
-
-  return (
-    <section className="intervention-history" aria-labelledby="intervention-history-heading">
-      <div className="intervention-history-heading"><strong id="intervention-history-heading">修订意见</strong><span>{interventions.length} 条</span></div>
-      <ol className="intervention-history-list">
-        {interventions.map((intervention) => {
-          const restartStage = intervention.restart_from;
-          const restartLabel = restartStage === "human_response"
-            ? "人工确认回复"
-            : isStageKey(restartStage)
-              ? `从${stageTitle(restartStage, run)}重跑`
-              : "阶段未标注";
-          const effectiveAt = typeof intervention.effective_at === "string" && intervention.effective_at.trim()
-            ? intervention.effective_at.trim()
-            : null;
-          const effectiveStage = effectiveAt ? interventionStageLabel(effectiveAt, run) : null;
-          const stateLabel = effectiveAt
-            ? `已生效${effectiveStage ? ` · ${effectiveStage}` : ""}`
-            : runEnded ? "未到达应用节点" : "等待安全节点";
-
-          return (
-            <li className="intervention-history-item" key={intervention.id}>
-              <div className="intervention-history-meta">
-                <strong>修订 {intervention.revision_id}</strong>
-                <span>{restartLabel}</span>
-                <span className={`intervention-history-state ${effectiveAt ? "history-effective" : runEnded ? "history-inactive" : "history-pending"}`}>{stateLabel}</span>
-                <time dateTime={intervention.created_at}>{formatLongDate(intervention.created_at)}</time>
-              </div>
-              <p>{intervention.instruction || "没有记录意见文本。"}</p>
-            </li>
-          );
-        })}
-      </ol>
-    </section>
-  );
+  return <section className="intervention-history space-y-3" aria-labelledby="intervention-history-heading">
+    <h3 id="intervention-history-heading" className="text-base font-semibold">修订意见</h3>
+    <ol className="divide-y rounded-md border">{interventions.map((intervention) => {
+      const restartStage = intervention.restart_from;
+      const restartLabel = restartStage === "human_response" ? "人工确认回复" : isStageKey(restartStage) ? `从${stageTitle(restartStage, run)}重跑` : "阶段未标注";
+      const effectiveAt = typeof intervention.effective_at === "string" && intervention.effective_at.trim() ? intervention.effective_at.trim() : null;
+      const effectiveStage = effectiveAt ? interventionStageLabel(effectiveAt, run) : null;
+      const stateLabel = effectiveAt ? `已生效${effectiveStage ? ` · ${effectiveStage}` : ""}` : runEnded ? "未到达应用节点" : "等待安全节点";
+      return <li className="intervention-history-item space-y-3 p-4" key={intervention.id}><div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"><strong className="font-medium">修订 {intervention.revision_id}</strong><span>{restartLabel}</span><span className="text-muted-foreground">{stateLabel}</span><time className="text-muted-foreground sm:ml-auto" dateTime={intervention.created_at}>{formatLongDate(intervention.created_at)}</time></div><p className="whitespace-pre-wrap text-base leading-7 [overflow-wrap:anywhere]">{intervention.instruction || "没有记录意见文本。"}</p></li>;
+    })}</ol>
+  </section>;
 }
 
 function EventLog({ events, stages }: { events: ResearchEvent[]; stages: RunSnapshot["stages"] }) {
   const [expanded, setExpanded] = useState(false);
   const visible = [...events].sort((a, b) => b.seq - a.seq).slice(0, expanded ? events.length : 12);
-  return (
-    <section className="event-log">
-      <button className="event-log-heading" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
-        <span className="event-log-icon"><Activity size={15} /></span><strong>执行记录</strong><span className="event-count">{events.length}</span><ChevronDown size={15} className={expanded ? "rotate-up" : ""} />
-      </button>
-      {visible.length ? <div className="event-items">{visible.map((event) => <EventRow key={`${event.revision_id}-${event.seq}`} event={event} stages={stages} />)}</div> : <p className="events-empty">工作流事件将在运行后出现在这里。</p>}
-    </section>
-  );
+  return <section className="event-log min-w-0 space-y-3">
+    <div className={headingClass}><h3 className="text-base font-semibold">执行记录</h3>{events.length > 12 && <Button variant="ghost" size="sm" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>{expanded ? "收起" : `查看全部 ${events.length} 条`}<ChevronDown className={cn("size-4", expanded && "rotate-180")} /></Button>}</div>
+    {visible.length ? <div className="event-items divide-y rounded-md border">{visible.map((event) => <EventRow key={`${event.revision_id}-${event.seq}`} event={event} stages={stages} />)}</div> : <p className="py-6 text-sm text-muted-foreground">暂无执行记录</p>}
+  </section>;
 }
 
 function EventRow({ event, stages }: { event: ResearchEvent; stages: RunSnapshot["stages"] }) {
-  const description = eventDescription(event, stages);
-  return <div className="event-row"><span className="event-time">{formatTime(event.timestamp)}</span><span className={`event-kind kind-${event.kind}`}>{eventLabel(event, stages)}</span><p>{description}</p><span className="event-seq">#{event.seq}</span></div>;
+  return <div className="event-row grid gap-x-4 gap-y-2 p-4 text-sm sm:grid-cols-[44px_120px_minmax(0,1fr)_48px]"><time className="text-muted-foreground">{formatTime(event.timestamp)}</time><span className="font-medium">{eventLabel(event, stages)}</span><p className="min-w-0 leading-6 text-muted-foreground [overflow-wrap:anywhere]">{eventDescription(event, stages)}</p><span className="text-muted-foreground sm:text-right">#{event.seq}</span></div>;
 }
 
 export function SourcesPanel({ run }: { run: RunSnapshot }) {
-  if (run.workflow_version !== "legacy-8-v1") return <WorkflowReportsPanel run={run} phases={["literature", "hypothesis"]} title="文献" icon={<BookOpen size={22} />} />;
+  if (run.workflow_version !== "legacy-8-v1") return <WorkflowReportsPanel run={run} phases={["literature", "hypothesis"]} title="文献" icon={<BookOpen className="size-5" />} />;
   const sources = run.sources;
-  return (
-    <section className="content-section source-section">
-      <div className="section-heading-row content-heading"><div><h2>文献来源</h2></div><span className="subtle-count">{sources.length} 条记录</span></div>
-      {sources.length ? <div className="source-grid">{sources.map((source) => <SourceCard source={source} key={source.id} />)}</div> : <LargeEmpty icon={<BookOpen size={20} />} title="还没有文献来源" />}
-    </section>
-  );
+  return <section className={cn("content-section source-section", sectionClass)}><div className={headingClass}><h2 className="text-xl font-semibold">文献来源</h2><span className="text-sm text-muted-foreground">{sources.length} 条记录</span></div>{sources.length ? <div className="divide-y rounded-lg border">{sources.map((source) => <SourceCard source={source} key={source.id} />)}</div> : <LargeEmpty icon={<BookOpen className="size-5" />} title="还没有文献来源" />}</section>;
 }
 
 function SourceCard({ source }: { source: RunSnapshot["sources"][number] }) {
   const url = safeExternalUrl(source.url);
-  return (
-    <article className="source-card">
-      <div className="source-card-top"><span className={`verification-pill verification-${statusSlug(source.verification_status)}`}>{sourceStatusLabel(source.verification_status)}</span><span className="source-provider">{source.provider || "来源未标注"}</span></div>
-      <h3>{source.title || "未命名来源"}</h3>
-      <div className="source-meta">{source.authors?.slice(0, 3).join(", ") || "作者信息缺失"}{source.authors?.length > 3 ? " 等" : ""}{source.year ? ` · ${source.year}` : ""}</div>
-      {source.abstract ? <p className="source-abstract">{source.abstract}</p> : <p className="source-abstract muted">没有可用摘要。</p>}
-      <div className="source-card-footer"><span><BookOpen size={13} />{{ metadata: "书目信息", abstract: "已查阅摘要", full_text: "已查阅全文", fulltext: "已查阅全文", fulltext_excerpt: "已查阅全文片段" }[source.available_text_scope] || "查阅范围见来源记录"}</span>{url && <a href={url} target="_blank" rel="noreferrer">查看来源 <ArrowRight size={13} /></a>}</div>
-      {source.doi && <div className="source-doi">DOI <span>{source.doi}</span></div>}
-    </article>
-  );
+  const scope = { metadata: "书目信息", abstract: "已查阅摘要", full_text: "已查阅全文", fulltext: "已查阅全文", fulltext_excerpt: "已查阅全文片段" }[source.available_text_scope] || "查阅范围见来源记录";
+  return <article className="source-card min-w-0 space-y-3 p-5">
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground"><span>{sourceStatusLabel(source.verification_status)} · {source.provider || "来源未标注"}</span><span>{scope}</span></div>
+    <h3 className="text-base leading-7 font-semibold [overflow-wrap:anywhere]">{source.title || "未命名来源"}</h3>
+    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{source.authors?.join(", ") || "作者信息缺失"}{source.year ? ` · ${source.year}` : ""}</p>
+    <p className="text-base leading-7 [overflow-wrap:anywhere]">{source.abstract || "没有可用摘要。"}</p>
+    <div className="flex flex-wrap items-center justify-between gap-3">{source.doi && <p className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">DOI {source.doi}</p>}{url && <Button variant="outline" size="sm" asChild><a href={url} target="_blank" rel="noreferrer">查看来源 <ArrowUpRight /></a></Button>}</div>
+  </article>;
 }
 
 function SourceCompactList({ sources }: { sources: RunSnapshot["sources"] }) {
-  return <div className="source-compact-list">{sources.map((source) => <div className="source-compact-row" key={source.id}><span className="source-compact-mark"><BookOpen size={14} /></span><div><strong>{source.title}</strong><span>{source.year ?? "年份未核实"} · {sourceStatusLabel(source.verification_status)}</span></div></div>)}<div className="compact-more">{sources.length === 3 ? "显示最近 3 条来源" : "来源记录"}</div></div>;
+  return <div className="divide-y">{sources.map((source) => <div className="flex gap-3 py-4 first:pt-0" key={source.id}><BookOpen className="mt-1 size-4 shrink-0 text-muted-foreground" /><div className="min-w-0 space-y-1"><p className="font-medium leading-7 [overflow-wrap:anywhere]">{source.title}</p><p className="text-sm text-muted-foreground">{source.year ?? "年份未核实"} · {sourceStatusLabel(source.verification_status)}</p></div></div>)}</div>;
 }
 
 export function ExperimentPanel({ run }: { run: RunSnapshot }) {
-  if (run.workflow_version !== "legacy-8-v1") return <GeneratedExperimentPanel run={run} />;
+  if (run.workflow_version !== "legacy-8-v1") return <WorkflowReportsPanel run={run} phases={["experiment_design", "experiment_execution", "analysis"]} title="实验" icon={<FlaskConical className="size-5" />} />;
   const experiment = asRecord(run.experiments);
   const summary = objectRows(experiment?.summary);
   const figures = run.artifacts.filter((artifact) => artifact.kind === "figure" && artifact.state === "valid");
   const resultArtifact = findExperimentResultsArtifact(run.artifacts);
   const conditionFailures = objectRows(experiment?.condition_failures);
-  return (
-    <section className="content-section experiment-section">
-      <div className="section-heading-row content-heading"><div><h2>实验结果</h2></div><span className="subtle-count">{experiment ? experimentStatusLabel(experiment.status) : run.current_stage === "experiment" ? "实验进行中" : "等待实验"}</span></div>
-      {experiment ? (
-        <>
-          <ExperimentDigest experiment={experiment} datasetId={run.dataset} />
-          {summary.length ? (
-            <div className="results-table-wrap">
-              <div className="table-caption"><span>跨种子条件对照</span><span>显示前 {Math.min(12, summary.length)} / {summary.length} 项</span></div>
-              <ExperimentSummaryTable rows={summary.slice(0, 12)} />
-            </div>
-          ) : <div className="no-table-note"><Activity size={16} />暂无可汇总的测量条件；如有部分逐次结果，可下载原始实验记录查看。</div>}
-          {conditionFailures.length > 0 && <div className="experiment-warning">{conditionFailures.length} 项条件未能完成，汇总仅包含已保存的测量结果。</div>}
-          <ExperimentRecordsLink artifact={resultArtifact} />
-          {figures.length > 0 && <FigureGallery artifacts={figures} />}
-        </>
-      ) : <LargeEmpty icon={<FlaskConical size={20} />} title="实验尚未执行" />}
-    </section>
-  );
-}
-
-function GeneratedExperimentPanel({ run }: { run: RunSnapshot }) {
-  return <WorkflowReportsPanel run={run} phases={["experiment_design", "experiment_execution", "analysis"]} title="实验" icon={<FlaskConical size={22} />} />;
+  return <section className={cn("content-section experiment-section", sectionClass)}>
+    <div className={headingClass}><h2 className="text-xl font-semibold">实验结果</h2><span className="text-sm text-muted-foreground">{experiment ? experimentStatusLabel(experiment.status) : run.current_stage === "experiment" ? "实验进行中" : "等待实验"}</span></div>
+    {experiment ? <><ExperimentDigest experiment={experiment} datasetId={run.dataset} />{summary.length ? <div className="min-w-0 space-y-3"><h3 className="text-base font-medium">跨种子条件对照</h3><ExperimentSummaryTable rows={summary} /></div> : <p className="text-sm text-muted-foreground">暂无可汇总的测量条件；如有部分逐次结果，可下载原始实验记录查看。</p>}{conditionFailures.length > 0 && <p className="text-sm text-amber-800">{conditionFailures.length} 项条件未能完成，汇总仅包含已保存的测量结果。</p>}<ExperimentRecordsLink artifact={resultArtifact} />{figures.length > 0 && <FigureGallery artifacts={figures} />}</> : <LargeEmpty icon={<FlaskConical className="size-5" />} title="实验尚未执行" />}
+  </section>;
 }
 
 function WorkflowReportsPanel({ run, phases, title, icon }: { run: RunSnapshot; phases: string[]; title: string; icon: React.ReactNode }) {
@@ -209,9 +139,7 @@ function WorkflowReportsPanel({ run, phases, title, icon }: { run: RunSnapshot; 
   const saved = stages.filter((stage) => stage.report);
   const visible = stages.filter((stage) => stage.report || stage.status !== "pending");
   const latestReport = saved.at(-1)?.key;
-  return <section className="content-section workflow-reports-section"><div className="section-heading-row content-heading"><div><h2>{title}</h2></div><span className="subtle-count">{saved.length} 份已保存汇报</span></div>
-    {visible.length ? visible.map((stage) => <details className="experiment-report" key={stage.key} open={stage.key === run.current_stage || stage.key === latestReport}><summary>{stage.title}<StageStatusBadge status={stage.status} /></summary>{stage.report ? <StageReportView report={stage.report} run={run} /> : <p className="report-muted">{stage.detail || "本阶段状态已更新，汇报和文件会在后端登记完成后显示。"}</p>}</details>) : <LargeEmpty icon={icon} title="相关阶段汇报尚未登记" />}
-  </section>;
+  return <section className={cn("content-section workflow-reports-section", sectionClass)}><div className={headingClass}><h2 className="text-xl font-semibold">{title}</h2><span className="text-sm text-muted-foreground">{saved.length} 份报告</span></div>{visible.length ? <div className="space-y-4">{visible.map((stage) => <details className="experiment-report min-w-0 rounded-lg border" key={stage.key} open={stage.key === run.current_stage || stage.key === latestReport}><summary className="cursor-pointer p-4 font-medium"><span className="inline-flex max-w-full flex-wrap items-center gap-3 align-middle">{stage.title}<StageStatusBadge status={stage.status} /></span></summary><div className="min-w-0 border-t p-4 md:p-6">{stage.report ? <StageReportView report={stage.report} run={run} /> : <p className="text-sm text-muted-foreground">{stage.detail || "本阶段状态已更新，汇报和文件会在后端登记完成后显示。"}</p>}</div></details>)}</div> : <LargeEmpty icon={icon} title="相关阶段汇报尚未登记" />}</section>;
 }
 
 function ExperimentDigest({ experiment, datasetId }: { experiment: Record<string, unknown>; datasetId: string }) {
@@ -224,108 +152,59 @@ function ExperimentDigest({ experiment, datasetId }: { experiment: Record<string
   const sampleFractions = numberValues(plan?.sample_fractions);
   const missingRates = numberValues(plan?.missing_rates);
   const seeds = numberValues(plan?.seeds);
-  const derivedRequested = [models.length, imputations.length, sampleFractions.length, missingRates.length, seeds.length].every((count) => count > 0)
-    ? models.length * imputations.length * sampleFractions.length * missingRates.length * seeds.length
-    : null;
+  const derivedRequested = [models.length, imputations.length, sampleFractions.length, missingRates.length, seeds.length].every((count) => count > 0) ? models.length * imputations.length * sampleFractions.length * missingRates.length * seeds.length : null;
   const requestedCount = numberValue(experiment.requested_conditions) ?? derivedRequested;
   const completedCount = numberValue(experiment.completed_conditions) ?? measurements.length;
   const recordCount = numberValue(dataset?.rows);
   const featureCount = numberValue(dataset?.features);
   const classCount = numberValue(dataset?.classes);
   const testSize = numberValue(plan?.test_size);
-  const protocol = [
-    sampleFractions.length ? `训练比例 ${sampleFractions.map(formatPercent).join("、")}` : null,
-    missingRates.length ? `模拟缺失 ${missingRates.map(formatPercent).join("、")}` : null,
-    imputations.length ? `${imputations.map(imputationLabel).join("、")}` : null,
-    seeds.length ? `随机种子 ${seeds.join("、")}` : null,
-    testSize !== null ? `留出测试集 ${formatPercent(testSize)}` : null,
-  ].filter(Boolean).join(" · ");
-
-  return (
-    <div className="experiment-digest">
-      <div className="experiment-facts">
-        <div className="experiment-fact"><span>数据集</span><strong>{datasetLabel(dataset, datasetId)}</strong><span>{[recordCount !== null ? `${recordCount.toLocaleString()} 条记录` : null, featureCount !== null ? `${featureCount} 项特征` : null, classCount !== null ? `${classCount} 个类别` : null].filter(Boolean).join(" · ") || "数据规模未记录"}</span></div>
-        <div className="experiment-fact"><span>比较模型</span><strong>{models.length ? models.map(modelLabel).join("、") : "模型未记录"}</strong><span>{imputations.length ? `预处理：${imputations.map(imputationLabel).join("、")}` : "预处理方式未记录"}</span></div>
-        <div className="experiment-fact"><span>测量进度</span><strong>{requestedCount !== null ? `${completedCount} / ${requestedCount} 次拟合` : `${completedCount} 次拟合`}</strong><span>{summaries.length} 项条件 · {seeds.length || "—"} 个随机种子</span></div>
-      </div>
-      {protocol && <p className="experiment-protocol">{protocol}</p>}
-    </div>
-  );
+  const protocol = [sampleFractions.length ? `训练比例 ${sampleFractions.map(formatPercent).join("、")}` : null, missingRates.length ? `模拟缺失 ${missingRates.map(formatPercent).join("、")}` : null, imputations.length ? `${imputations.map(imputationLabel).join("、")}` : null, seeds.length ? `随机种子 ${seeds.join("、")}` : null, testSize !== null ? `留出测试集 ${formatPercent(testSize)}` : null].filter(Boolean).join(" · ");
+  return <div className="experiment-digest space-y-4"><dl className="grid gap-5 rounded-md border p-4 text-sm md:grid-cols-3"><div className="min-w-0 space-y-2"><dt className="text-muted-foreground">数据集</dt><dd className="font-medium">{datasetLabel(dataset, datasetId)}</dd><dd className="text-muted-foreground">{[recordCount !== null ? `${recordCount.toLocaleString()} 条记录` : null, featureCount !== null ? `${featureCount} 项特征` : null, classCount !== null ? `${classCount} 个类别` : null].filter(Boolean).join(" · ") || "数据规模未记录"}</dd></div><div className="min-w-0 space-y-2"><dt className="text-muted-foreground">比较模型</dt><dd className="font-medium [overflow-wrap:anywhere]">{models.length ? models.map(modelLabel).join("、") : "模型未记录"}</dd><dd className="text-muted-foreground">{imputations.length ? `预处理：${imputations.map(imputationLabel).join("、")}` : "预处理方式未记录"}</dd></div><div className="space-y-2"><dt className="text-muted-foreground">测量进度</dt><dd className="font-medium">{requestedCount !== null ? `${completedCount} / ${requestedCount} 次拟合` : `${completedCount} 次拟合`}</dd><dd className="text-muted-foreground">{summaries.length} 项条件 · {seeds.length || "—"} 个随机种子</dd></div></dl>{protocol && <p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">{protocol}</p>}</div>;
 }
 
-function ExperimentSummaryTable({ rows, compact = false }: { rows: Record<string, unknown>[]; compact?: boolean }) {
+function ExperimentSummaryTable({ rows }: { rows: Record<string, unknown>[] }) {
   if (!rows.length) return null;
-  return (
-    <div className={`data-table-scroll experiment-summary-scroll ${compact ? "data-table-compact" : ""}`}>
-      <table className="experiment-summary-table">
-        <thead><tr><th>比较条件</th><th>训练比例</th><th>缺失率</th><th>准确率（均值 ± 标准差）</th><th>宏平均 F1（均值 ± 标准差）</th><th>拟合与预测</th><th>种子数</th></tr></thead>
-        <tbody>{rows.map((row, index) => (
-          <tr key={typeof row.condition_id === "string" ? row.condition_id : `${String(row.model)}-${String(row.sample_fraction)}-${String(row.missing_rate)}-${index}`}>
-            <td>{modelLabel(row.model)} · {imputationLabel(row.imputation)}</td>
-            <td>{formatPercent(row.sample_fraction)}</td>
-            <td>{formatPercent(row.missing_rate)}</td>
-            <td>{formatMeanSpread(row.mean_accuracy, row.std_accuracy)}</td>
-            <td>{formatMeanSpread(row.mean_macro_f1, row.std_macro_f1)}</td>
-            <td>{formatSeconds(row.mean_fit_predict_seconds)}</td>
-            <td>{formatValue(row.n_seeds)}</td>
-          </tr>
-        ))}</tbody>
-      </table>
-    </div>
-  );
+  return <div className="data-table-scroll min-w-0 max-w-full overflow-hidden rounded-md border"><Table className="experiment-summary-table whitespace-nowrap"><TableHeader><TableRow><TableHead>比较条件</TableHead><TableHead>训练比例</TableHead><TableHead>缺失率</TableHead><TableHead>准确率（均值 ± 标准差）</TableHead><TableHead>宏平均 F1（均值 ± 标准差）</TableHead><TableHead>拟合与预测</TableHead><TableHead>种子数</TableHead></TableRow></TableHeader><TableBody>{rows.map((row, index) => <TableRow key={typeof row.condition_id === "string" ? row.condition_id : `${String(row.model)}-${String(row.sample_fraction)}-${String(row.missing_rate)}-${index}`}><TableCell>{modelLabel(row.model)} · {imputationLabel(row.imputation)}</TableCell><TableCell>{formatPercent(row.sample_fraction)}</TableCell><TableCell>{formatPercent(row.missing_rate)}</TableCell><TableCell>{formatMeanSpread(row.mean_accuracy, row.std_accuracy)}</TableCell><TableCell>{formatMeanSpread(row.mean_macro_f1, row.std_macro_f1)}</TableCell><TableCell>{formatSeconds(row.mean_fit_predict_seconds)}</TableCell><TableCell>{formatValue(row.n_seeds)}</TableCell></TableRow>)}</TableBody></Table></div>;
 }
 
 function ExperimentRecordsLink({ artifact }: { artifact: ArtifactRecord | undefined }) {
-  return (
-    <div className="experiment-records-link">
-      
-      {artifact ? <a href={safeArtifactPath(artifact)} download><ArrowDownToLine size={14} />下载完整实验记录</a> : <span>可在成果文件中查看已保存记录。</span>}
-    </div>
-  );
+  return artifact ? <Button variant="outline" asChild><a href={safeArtifactPath(artifact)} download><ArrowDownToLine />下载完整实验记录</a></Button> : null;
 }
 
 export function PaperPanel({ run }: { run: RunSnapshot }) {
   const paper = run.paper_markdown;
-  return <PaperDelivery run={run} legacyPaper={paper ? <details className="legacy-manuscript" open><summary>历史文本版本</summary><article className="paper-preview markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: ({ src, alt }) => { const artifact = findFigureArtifact(src, run.artifacts); return artifact ? <img src={safeArtifactPath(artifact)} alt={alt ?? artifact.name} loading="lazy" /> : <span>该图表未关联到历史文件。</span>; } }}>{paper}</ReactMarkdown></article></details> : undefined} />;
+  return <PaperDelivery run={run} legacyPaper={paper ? <details className="legacy-manuscript min-w-0 rounded-md border p-4" open><summary className="cursor-pointer text-sm font-medium">历史文本版本</summary><MarkdownContent className="paper-preview mt-5" overrides={{ img: ({ src, alt }) => { const artifact = findFigureArtifact(src, run.artifacts); return artifact ? <img className="my-4 h-auto max-w-full rounded-md" src={safeArtifactPath(artifact)} alt={alt ?? artifact.name} loading="lazy" /> : <span>该图表未关联到历史文件。</span>; } }}>{paper}</MarkdownContent></details> : undefined} />;
 }
 
 export function ArtifactsPanel({ run }: { run: RunSnapshot }) {
   const [filter, setFilter] = useState("all");
   const artifacts = run.artifacts.filter((artifact) => filter === "all" || artifact.stage === filter);
-  return <section className="content-section artifacts-section"><div className="section-heading-row content-heading"><div><h2>过程文件与历史版本</h2></div>{run.workflow_version === "legacy-8-v1" && <ExportButton run={run} />}</div>
-    <label className="history-filter">按阶段查看<select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">全部阶段</option>{run.stages.map((stage) => <option key={stage.key} value={stage.key}>{stage.title}</option>)}</select></label>
-    {artifacts.length ? <div className="artifact-list">{artifacts.map((artifact) => <ArtifactRow artifact={artifact} key={artifact.id} title={stageTitle(artifact.stage, run)} />)}</div> : <LargeEmpty icon={<FolderOpen size={20} />} title="暂无过程文件" />}
+  return <section className={cn("content-section artifacts-section", sectionClass)}><div className={headingClass}><h2 className="text-xl font-semibold">过程文件与历史版本</h2>{run.workflow_version === "legacy-8-v1" && <ExportButton run={run} />}</div>
+    <div className="history-filter flex flex-wrap items-center gap-3"><Label htmlFor="history-stage-filter">按阶段查看</Label><Select value={filter} onValueChange={setFilter}><SelectTrigger id="history-stage-filter" className="w-full sm:w-64"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">全部阶段</SelectItem>{run.stages.map((stage) => <SelectItem key={stage.key} value={stage.key}>{stage.title}</SelectItem>)}</SelectContent></Select></div>
+    {artifacts.length ? <div className="artifact-list min-w-0 overflow-hidden rounded-md border"><Table><TableHeader><TableRow><TableHead>文件</TableHead><TableHead className="hidden md:table-cell">阶段</TableHead><TableHead>修订</TableHead><TableHead>状态</TableHead><TableHead><span className="sr-only">下载</span></TableHead></TableRow></TableHeader><TableBody>{artifacts.map((artifact) => <ArtifactRow artifact={artifact} key={artifact.id} title={stageTitle(artifact.stage, run)} />)}</TableBody></Table></div> : <LargeEmpty icon={<FolderOpen className="size-5" />} title="暂无过程文件" />}
     <InterventionHistory run={run} /><EventLog events={run.events} stages={run.stages} />
   </section>;
 }
 
 function ArtifactPreview({ artifacts }: { artifacts: ArtifactRecord[] }) {
-  const useful = artifacts.filter((item) => item.state === "valid").slice(0, 4);
+  const useful = artifacts.filter((item) => item.state === "valid");
   if (!useful.length) return <StageEmpty text="研究产物会在各阶段完成后生成。" />;
-  return <div className="artifact-preview-list">{useful.map((artifact) => <a href={safeArtifactPath(artifact)} className="artifact-preview-item" key={artifact.id}><ArtifactIcon kind={artifact.kind} /><span>{artifact.name}</span><ArrowDownToLine size={14} /></a>)}</div>;
+  return <div className="divide-y rounded-md border">{useful.map((artifact) => <Button variant="ghost" asChild className="h-auto min-h-11 w-full justify-start rounded-none px-4 py-3 text-left font-normal" key={artifact.id}><a href={safeArtifactPath(artifact)} download><ArtifactIcon kind={artifact.kind} /><span className="min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]">{artifact.name}</span><ArrowDownToLine className="shrink-0" /></a></Button>)}</div>;
 }
 
 function ArtifactRow({ artifact, title }: { artifact: ArtifactRecord; title: string }) {
-  const isFigure = artifact.kind === "figure";
-  return (
-    <div className={`artifact-row artifact-${artifact.state}`}>
-      <span className="artifact-icon"><ArtifactIcon kind={artifact.kind} /></span>
-      <div className="artifact-main"><strong>{artifact.name}</strong><span>{kindLabel(artifact.kind)} <i /> {title} <i /> 修订 {artifact.revision_id}</span></div>
-      <span className={`artifact-state artifact-state-${artifact.state}`}>{artifact.state === "valid" ? "有效" : artifact.state === "stale" ? "已过期" : "生成失败"}</span>
-      {artifact.state !== "failed" && <a className="artifact-download icon-button" href={safeArtifactPath(artifact)} download title={`下载 ${artifact.name}`} aria-label={`下载 ${artifact.name}`}><ArrowDownToLine size={16} /></a>}
-      {isFigure && <span className="artifact-figure-marker" aria-label="图表文件"><Activity size={12} /></span>}
-    </div>
-  );
+  return <TableRow className={`artifact-row artifact-${artifact.state}`}><TableCell><div className="flex min-w-0 items-start gap-3"><span className="mt-0.5 hidden text-muted-foreground sm:block"><ArtifactIcon kind={artifact.kind} /></span><div className="artifact-main min-w-0 space-y-1"><p className="max-w-80 font-medium [overflow-wrap:anywhere]">{artifact.name}</p><p className="text-muted-foreground">{kindLabel(artifact.kind)}</p></div></div></TableCell><TableCell className="hidden md:table-cell">{title}</TableCell><TableCell>{artifact.revision_id}</TableCell><TableCell className="whitespace-nowrap text-muted-foreground">{artifact.state === "valid" ? "有效" : artifact.state === "stale" ? "已过期" : "生成失败"}</TableCell><TableCell>{artifact.state !== "failed" && <Button variant="ghost" size="icon" asChild><a href={safeArtifactPath(artifact)} download title={`下载 ${artifact.name}`} aria-label={`下载 ${artifact.name}`}><ArrowDownToLine /></a></Button>}</TableCell></TableRow>;
 }
 
 function FigureGallery({ artifacts }: { artifacts: ArtifactRecord[] }) {
   const previews = previewFigureArtifacts(artifacts);
   if (!previews.length) return null;
-  return <div className="figure-gallery"><div className="section-subheading"><h3>实验图表</h3><span>{previews.length} 张预览</span></div><div className="figure-grid">{previews.map((artifact) => <figure className="figure-card" key={artifact.id}><a href={safeArtifactPath(artifact)} target="_blank" rel="noreferrer"><img src={safeArtifactPath(artifact)} alt={artifact.name} loading="lazy" /><span className="figure-open"><ArrowRight size={15} /></span></a><figcaption>{artifact.name}</figcaption></figure>)}</div></div>;
+  return <div className="figure-gallery min-w-0 space-y-3"><h3 className="text-base font-semibold">实验图表</h3><div className="grid gap-4 lg:grid-cols-2">{previews.map((artifact) => <figure className="figure-card min-w-0 overflow-hidden rounded-md border" key={artifact.id}><a href={safeArtifactPath(artifact)} target="_blank" rel="noreferrer"><img className="h-auto w-full" src={safeArtifactPath(artifact)} alt={artifact.name} loading="lazy" /></a><figcaption className="border-t px-4 py-3 text-sm [overflow-wrap:anywhere]">{artifact.name}</figcaption></figure>)}</div></div>;
 }
 
 function LargeEmpty({ icon, title }: { icon: React.ReactNode; title: string }) {
-  return <div className="large-empty"><div className="large-empty-icon">{icon}</div><h3>{title}</h3></div>;
+  return <div className="large-empty flex min-h-40 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-8 text-center text-muted-foreground">{icon}<p className="text-sm">{title}</p></div>;
 }
 
 export function StatusBadge({ status }: { status: RunSnapshot["status"] }) {
@@ -337,13 +216,12 @@ export function StageStatusBadge({ status }: { status: StageStatus }) {
 }
 
 function ArtifactIcon({ kind }: { kind: string }) {
-  if (kind.includes("paper") || kind.includes("latex")) return <FileText size={17} />;
-  if (kind.includes("code") || kind.includes("json")) return <FileCode2 size={17} />;
-  if (kind.includes("figure")) return <Activity size={17} />;
-  if (kind.includes("source") || kind.includes("evidence") || kind.includes("bib")) return <BookOpen size={17} />;
-  return <FolderOpen size={17} />;
+  if (kind.includes("paper") || kind.includes("latex")) return <FileText className="size-4 shrink-0" />;
+  if (kind.includes("code") || kind.includes("json")) return <FileCode2 className="size-4 shrink-0" />;
+  if (kind.includes("figure")) return <Activity className="size-4 shrink-0" />;
+  if (kind.includes("source") || kind.includes("evidence") || kind.includes("bib")) return <BookOpen className="size-4 shrink-0" />;
+  return <FolderOpen className="size-4 shrink-0" />;
 }
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
@@ -444,13 +322,6 @@ function formatValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function renderValue(value: unknown) {
-  if (Array.isArray(value)) return <span>{formatValue(value)}</span>;
-  const nested = asRecord(value);
-  if (nested) return <span>{formatValue(nested)}</span>;
-  return <span>{formatValue(value)}</span>;
-}
-
 function humanizeKey(value: string) {
   return value.replaceAll("_", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase()).replace(/\bCpu\b/g, "CPU").replace(/\bId\b/g, "ID");
 }
@@ -504,12 +375,12 @@ function previewFigureArtifacts(artifacts: ArtifactRecord[]) {
 }
 
 export function statusLabel(status: RunSnapshot["status"]) {
-  const labels: Record<RunSnapshot["status"], string> = { queued: "排队中", running: "研究中", waiting_for_user: "等待确认", pausing: "正在暂停", paused: "已暂停", completed: "已完成", failed: "失败", cancelled: "已取消" };
+  const labels: Record<RunSnapshot["status"], string> = { queued: "排队中", running: "研究中", waiting_for_user: "待审核", pausing: "正在暂停", paused: "已暂停", completed: "已完成", failed: "失败", cancelled: "已取消" };
   return labels[status] ?? status;
 }
 
 export function stageStatusLabel(status: StageStatus) {
-  const labels: Record<StageStatus, string> = { pending: "待开始", running: "进行中", completed: "已完成", failed: "失败", stale: "需更新", waiting_for_user: "待确认" };
+  const labels: Record<StageStatus, string> = { pending: "待开始", running: "进行中", completed: "已完成", failed: "失败", stale: "需更新", waiting_for_user: "待审核" };
   return labels[status] ?? status;
 }
 
@@ -523,10 +394,6 @@ function sourceStatusLabel(value: string) {
   if (["unverified", "candidate", "unresolved"].includes(normalized)) return "候选来源";
   if (normalized.includes("abstract")) return "摘要可用";
   return value || "状态未标注";
-}
-
-function statusSlug(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
 }
 
 function kindLabel(kind: string) {

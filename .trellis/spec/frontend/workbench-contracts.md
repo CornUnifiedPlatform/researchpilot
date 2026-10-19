@@ -157,8 +157,9 @@ existing values/version when adding this field from the current saved snapshot;
 old snapshots/configs without it use 900. Validate minute-to-integer-second
 conversion, boundaries, reload and successful save/navigation together.
 
-Use custom neutral white/gray styling, restrained blue, normal 14–16px controls
-and body text, fine dividers and modest corner radii. Remove promotional copy,
+Use the official shadcn sidebar-07 composition and source-owned shadcn/Radix
+primitives with Tailwind, neutral white/gray surfaces, restrained blue, normal
+14–16px controls and body text, fine dividers and modest corner radii. Remove promotional copy,
 eyebrow headings, decorative badges/stamps, repetitive subtitles, static helper
 microcopy, version footer and nonfunctional avatar controls from JSX. Enlarging
 the old decorative text or hiding it with CSS does not satisfy this requirement.
@@ -176,3 +177,60 @@ Regression example: at 1440×900 the old flex/min-height layout grew the sidebar
 on both long/short views, not only screenshot appearance at the initial page.
 Validate desktop 1440×900 and 1280×720 plus mobile 390×844, keyboard focus, dialog
 Escape/focus return, review controls and the absence of old decorative strings.
+
+## shadcn components and interaction boundaries
+
+Keep React 18 and Vite. Reusable UI source lives in `src/components/ui/`, with
+`cn` in `src/lib/utils.ts` and `@/` resolving to `src/` in both TypeScript and
+Vite. Use React 18-compatible official components that forward refs; newer
+registry components assuming React 19 ref props are not interchangeable. Retain
+the upstream MIT license and component provenance when adapting copied source.
+
+Tailwind owns shared controls and semantic tokens. Use a 16px root so `text-sm`
+is 14px; do not shrink copied Sidebar group labels or visible control text below
+that size. `--muted` is a surface token, not the old application's muted text
+color. Scope scientific prose/table/code styles; unlayered global button/input/
+label styles can override component utilities and must not be restored.
+
+Radix Select uses `value`/`onValueChange`; Checkbox considers only
+`checked === true` selected. Preserve native numeric Input constraints and the
+existing minute-to-integer-second conversion. Give composite triggers explicit
+disabled state and accessible labels. Set non-submit buttons inside forms to
+`type="button"`. Rendering, tab selection and closing overlays are not API
+mutation triggers.
+
+Keep `useSettingsDraft` above conditional tab content. Existing durable draft
+and exact submitted-decision retry contracts apply across the visual migration;
+unsent review feedback remains component-local. Creation retains a successful
+CSV upload when the subsequent create request fails. Cancellation requires an
+explicit AlertDialog confirmation; dismissal sends no request. All mutation
+paths retain duplicate-submit locks.
+
+Dialogs and the mobile navigation Sheet must trap focus, support Escape and
+return focus to their opener. If the opener unmounts with the mobile Sheet,
+return focus to the external navigation trigger instead of a detached element.
+Mount Sidebar menu tooltips only for the collapsed
+desktop state; a hidden-but-mounted tooltip can consume Escape before the mobile
+Sheet receives it. Creation cannot close while submission is locked. Its dataset
+and language Selects have explicit open state; while a child is open, the parent
+Dialog prevents Escape dismissal and closes that child first. Rapid nested opens
+can otherwise race Radix layer registration and dismiss the entire form. Test
+repeated mount/open/Escape cycles, with focus returning to the field before the
+second Escape closes the dialog.
+Portalled content must use component tokens/classes, not styles dependent on
+the triggering form's ancestors. Sidebar collapse must not remount the run/SSE
+hook. Long content scrolls within constrained regions, including modal bodies,
+tables and code blocks.
+
+Render report narratives with `react-markdown` and `remark-gfm`, without raw HTML
+execution. Check names/details remain plain text: a value such as `>=2` must not
+lose its leading comparison operator through Markdown blockquote parsing. Preserve complete DTO text, artifacts and scientific limitations;
+the ban on decorative microcopy does not permit removing research content.
+
+Browser tests select Radix controls by combobox/option/checkbox/radio roles and
+accessible labels, not native `select_option` assumptions. Cover upload/create
+retry without duplicate upload, cancel dismissal/confirmation, busy controls,
+nested Select Escape, keyboard Tabs, collapse/mobile navigation and rich long
+Markdown. Keep same-origin and separate API-origin tests. Live inspections must
+block API mutations and verify saved artifact hashes; fixture approval tests
+must never operate on real research.

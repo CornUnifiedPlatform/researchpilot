@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 import { CheckCircle2, LoaderCircle, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError } from "../api/client";
 import type { RunSnapshot, StageDecision } from "../api/types";
 import { StageReportView } from "./StageReport";
@@ -74,20 +77,20 @@ export function ApprovalPanel({ run, onSnapshot, onRefresh, onNotice }: {
   const restart = run.stages.find((item) => item.key === stage.feedback_restart);
   const revisionEffect = restart && restart.key !== stage.key
     ? `提交修改会返回「${restart.title}」，重新编译并验证论文。` : null;
-  return <section className="approval-panel" aria-labelledby="approval-heading">
-    <div className="content-heading approval-heading"><h2 id="approval-heading">{stage.title}</h2><span className="stage-waiting">待审核</span></div>
-    {matching && report ? <StageReportView report={report} run={run} /> : <p role="status">正在同步本次阶段汇报，请刷新后确认。</p>}
-    {run.status === "paused" && <p className="approval-note">研究已暂停。恢复后仍需单独确认这份汇报。</p>}
-    {actionable && <div className="approval-decisions">
-      {revisionEffect && <p>{revisionEffect}</p>}
-      <label htmlFor={`feedback-${gate.id}`}>修改意见</label>
-      <textarea id={`feedback-${gate.id}`} rows={3} maxLength={10000} value={instruction} onChange={(event) => setInstruction(event.target.value)} disabled={busy || Boolean(pending)}  />
-      <div className="approval-buttons">
-        <button className="secondary-button" disabled={busy || Boolean(pending) || conflict || !instruction.trim() || !stage.allowed_actions.includes("revise")} onClick={() => decide("revise")}><RefreshCw size={16} />提交修改</button>
-        <button className="primary-button" disabled={busy || Boolean(pending) || conflict || !stage.allowed_actions.includes("approve")} onClick={() => decide("approve")}><CheckCircle2 size={16} />{gate.candidate_id && !next ? "批准并交付论文" : "批准并继续"}</button>
+  return <section className="approval-panel space-y-5" aria-labelledby="approval-heading">
+    <div className="content-heading approval-heading flex flex-wrap items-center justify-between gap-3"><h2 id="approval-heading" className="text-lg font-semibold">{stage.title}</h2><span className="stage-waiting inline-flex items-center gap-2 text-sm text-amber-700"><span className="size-1.5 rounded-full bg-amber-500" />待审核</span></div>
+    {matching && report ? <StageReportView report={report} run={run} /> : <p role="status" className="text-sm text-muted-foreground">正在同步本次阶段汇报，请刷新后确认。</p>}
+    {run.status === "paused" && <p className="approval-note rounded-md border p-4 text-sm">研究已暂停。恢复后仍需单独确认这份汇报。</p>}
+    {actionable && <div className="approval-decisions space-y-3 rounded-lg border bg-background p-4">
+      {revisionEffect && <p className="text-sm text-muted-foreground">{revisionEffect}</p>}
+      <Label htmlFor={`feedback-${gate.id}`}>修改意见</Label>
+      <Textarea id={`feedback-${gate.id}`} rows={3} maxLength={10000} value={instruction} onChange={(event) => setInstruction(event.target.value)} disabled={busy || Boolean(pending)} />
+      <div className="approval-buttons flex flex-wrap items-center justify-end gap-2">
+        <Button type="button" variant="outline" disabled={busy || Boolean(pending) || conflict || !instruction.trim() || !stage.allowed_actions.includes("revise")} onClick={() => decide("revise")}><RefreshCw className="size-4" />提交修改</Button>
+        <Button type="button" disabled={busy || Boolean(pending) || conflict || !stage.allowed_actions.includes("approve")} onClick={() => decide("approve")}><CheckCircle2 className="size-4" />{gate.candidate_id && !next ? "批准并交付论文" : "批准并继续"}</Button>
       </div>
     </div>}
-    {pending && <div className="decision-retry" role="status"><p>{busy ? "正在确认提交结果…" : "上次提交结果尚未确认。可以重试同一次提交，避免重复审批或重复修订。"}</p><button className="secondary-button" disabled={busy} onClick={() => void submit(pending)}>{busy ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}重试上次提交</button></div>}
-    {error && <div className="inline-error" role="alert">{error}{conflict && <button className="text-action" onClick={() => void onRefresh().then(() => { setConflict(false); setError(null); }).catch(() => undefined)}>刷新最新汇报</button>}</div>}
+    {pending && <div className="decision-retry space-y-3 rounded-lg border bg-muted/30 p-4 text-sm" role="status"><p>{busy ? "正在确认提交结果…" : "上次提交结果尚未确认。可以重试同一次提交，避免重复审批或重复修订。"}</p><Button type="button" variant="outline" disabled={busy} onClick={() => void submit(pending)}>{busy ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}重试上次提交</Button></div>}
+    {error && <div className="inline-error flex flex-wrap items-center gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{error}{conflict && <Button type="button" variant="link" onClick={() => void onRefresh().then(() => { setConflict(false); setError(null); }).catch(() => undefined)}>刷新最新汇报</Button>}</div>}
   </section>;
 }

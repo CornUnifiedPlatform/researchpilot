@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 from playwright.async_api import async_playwright, expect
+from report_assertions import assert_report_content
 
 
 async def main():
@@ -22,7 +23,7 @@ async def main():
     mutations = []
     errors = []
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"), args=["--no-sandbox"])
+        browser = await pw.chromium.launch(headless=True, executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"), args=["--no-sandbox", "--no-proxy-server"])
         page = await browser.new_page(viewport={"width": 1440, "height": 1000})
         page.on("pageerror", lambda error: errors.append(str(error)))
 
@@ -41,7 +42,7 @@ async def main():
         assert eligible, "No existing live run has literature-stage reports to inspect."
         for run in eligible[:2]:
             await page.goto(f"{origin}/?run={run['id']}")
-            await page.get_by_role("tab", name="文献来源", exact=True).click()
+            await page.get_by_role("tab", name="文献", exact=True).click()
             panel = page.locator(".workflow-reports-section")
             await expect(panel).to_be_visible()
             saved = [stage for stage in run["stages"] if stage["phase"] in {"literature", "hypothesis"} and stage.get("report")]
@@ -49,7 +50,7 @@ async def main():
                 stage_panel = panel.locator("details").filter(has=page.locator("summary").filter(has_text=stage["title"]))
                 if await stage_panel.get_attribute("open") is None:
                     await stage_panel.locator("summary").click()
-                await expect(stage_panel).to_contain_text(stage["report"]["summary"])
+                assert_report_content(await stage_panel.inner_text(), stage["report"])
                 for artifact_id in stage["report"]["artifact_ids"]:
                     artifact = next(item for item in run["artifacts"] if item["id"] == artifact_id)
                     await expect(stage_panel.get_by_role("link", name=artifact["name"], exact=True).first).to_have_attribute("href", origin + artifact["download_url"])

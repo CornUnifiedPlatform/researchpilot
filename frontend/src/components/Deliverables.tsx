@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpRight, FileText, FolderOpen, LoaderCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { api, resolveApiUrl } from "../api/client";
 import type { RunSnapshot } from "../api/types";
 import { CheckList, OutputLinks } from "./StageReport";
@@ -13,27 +15,31 @@ export function PaperDelivery({ run, legacyPaper }: { run: RunSnapshot; legacyPa
   const readerUrl = preview ? new URL(resolveApiUrl(preview)) : null;
   if (readerUrl && !readerUrl.hash) readerUrl.hash = "view=FitH&navpanes=0";
   const legacy = run.workflow_version === "legacy-8-v1";
-  return <section className="content-section paper-section">
-    <div className="content-heading"><h2>{legacy ? "历史论文" : "论文"}</h2>{pdf && <a className="secondary-button" href={resolveApiUrl(pdf.download_url)} download><ArrowDownToLine size={16} />下载 PDF</a>}</div>
-    <PublicationState run={run} />
-    {pdf ? <div className="pdf-viewer">
-      <div className="pdf-toolbar"><span><FileText size={16} />{pdf.name}</span><a href={resolveApiUrl(preview || pdf.download_url)} target="_blank" rel="noreferrer">打开 PDF <ArrowUpRight size={15} /></a></div>
-      {preview ? <iframe key={pdf.id} src={readerUrl!.href} title={`${legacy ? "历史" : delivery.status === "ready" ? "正式" : "候选稿"}论文 PDF`} /> : <p>此文件暂无内嵌预览，请下载阅读。</p>}
-    </div> : legacy && legacyPaper ? legacyPaper : <div className="empty-state"><h3>当前还没有可预览的 PDF</h3></div>}
-    {delivery.groups.find((group) => group.key === "paper")?.artifacts.some((artifact) => artifact.id !== pdf?.id) && <details className="paper-sources"><summary>论文源码与参考文献</summary><OutputLinks artifacts={delivery.groups.find((group) => group.key === "paper")!.artifacts.filter((artifact) => artifact.id !== pdf?.id)} /></details>}
+  const sources = delivery.groups.find((group) => group.key === "paper")?.artifacts.filter((artifact) => artifact.id !== pdf?.id) ?? [];
+  return <section className="content-section paper-section mx-auto w-full min-w-0 max-w-6xl space-y-6 p-4 md:p-6">
+    <div className="content-heading flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">{legacy ? "历史论文" : "论文"}</h2>{pdf && <Button variant="outline" asChild><a href={resolveApiUrl(pdf.download_url)} download><ArrowDownToLine />下载 PDF</a></Button>}</div>
+    <PublicationState run={run} unavailableLabel="尚未生成 PDF" />
+    {pdf ? <div className="pdf-viewer min-w-0 overflow-hidden rounded-lg border">
+      <div className="pdf-toolbar flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-sm"><span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]"><FileText className="size-4 shrink-0" />{pdf.name}</span><Button variant="ghost" size="sm" asChild><a href={resolveApiUrl(preview || pdf.download_url)} target="_blank" rel="noreferrer">打开 PDF <ArrowUpRight /></a></Button></div>
+      {preview ? <iframe className="h-[70dvh] min-h-80 w-full border-0" key={pdf.id} src={readerUrl!.href} title={`${legacy ? "历史" : delivery.status === "ready" ? "正式" : "候选稿"}论文 PDF`} /> : <p className="p-6 text-sm text-muted-foreground">此文件暂无内嵌预览，请下载阅读。</p>}
+    </div> : legacy && legacyPaper ? legacyPaper : <div className="empty-state rounded-lg border border-dashed p-12 text-center text-muted-foreground">当前还没有可预览的 PDF</div>}
+    {sources.length > 0 && <details className="paper-sources min-w-0 rounded-md border p-4"><summary className="cursor-pointer text-sm font-medium">论文源码与参考文献</summary><div className="mt-4"><OutputLinks artifacts={sources} /></div></details>}
   </section>;
 }
 
-export function PublicationState({ run }: { run: RunSnapshot }) {
+export function PublicationState({ run, unavailableLabel = publicationLabels.unavailable }: { run: RunSnapshot; unavailableLabel?: string }) {
   const delivery = run.deliverables;
-  return <div className={`publication-state publication-${delivery.status}`}><span>{publicationLabels[delivery.status]}</span>{delivery.unresolved_issues.length > 0 && <ul>{delivery.unresolved_issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}</div>;
+  return <div className={cn(`publication-state publication-${delivery.status} space-y-3 text-sm`, delivery.status === "blocked" ? "text-red-700" : "text-muted-foreground")}><span>{delivery.status === "unavailable" ? unavailableLabel : publicationLabels[delivery.status]}</span>{delivery.unresolved_issues.length > 0 && <ul className="list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">{delivery.unresolved_issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}</div>;
 }
 
 export function ExportButton({ run }: { run: RunSnapshot }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const locked = useRef(false);
   const legacy = run.workflow_version === "legacy-8-v1";
   const download = async () => {
+    if (locked.current || (!legacy && run.deliverables.status !== "ready")) return;
+    locked.current = true;
     setBusy(true); setError(null);
     try {
       const blob = await api.exportRun(run.id);
@@ -41,23 +47,23 @@ export function ExportButton({ run }: { run: RunSnapshot }) {
       const anchor = document.createElement("a"); anchor.href = url; anchor.download = `researchpilot-${run.id}.zip`; anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "成果包下载失败。"); }
-    finally { setBusy(false); }
+    finally { locked.current = false; setBusy(false); }
   };
-  return <div className="export-control"><button className="primary-button" disabled={busy || (!legacy && run.deliverables.status !== "ready")} onClick={() => void download()}>{busy ? <LoaderCircle className="spin" size={15} /> : <ArrowDownToLine size={15} />}{legacy ? "下载历史成果包" : "下载完整成果包"}</button>{error && <p className="inline-error" role="alert">{error}</p>}</div>;
+  return <div className="export-control space-y-2"><Button disabled={busy || (!legacy && run.deliverables.status !== "ready")} onClick={() => void download()}>{busy ? <LoaderCircle className="animate-spin" /> : <ArrowDownToLine />}{legacy ? "下载历史成果包" : "下载完整成果包"}</Button>{error && <p className="text-sm text-destructive" role="alert">{error}</p>}</div>;
 }
 
 export function FinalDeliverables({ run, onPaper, onHistory }: { run: RunSnapshot; onPaper: () => void; onHistory: () => void }) {
   const delivery = run.deliverables;
-  return <section className="content-section artifacts-section">
-    <div className="content-heading"><h2>成果文件</h2><ExportButton run={run} /></div>
+  return <section className="content-section artifacts-section mx-auto w-full min-w-0 max-w-5xl space-y-6 p-4 md:p-6">
+    <div className="content-heading flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">成果文件</h2><ExportButton run={run} /></div>
     <PublicationState run={run} />
-    {delivery.primary_pdf && <div className="primary-paper-row"><FileText size={24} /><h3>论文 PDF</h3><button className="secondary-button" onClick={onPaper}>阅读论文</button><a className="secondary-button" href={resolveApiUrl(delivery.primary_pdf.download_url)} download><ArrowDownToLine size={15} />下载 PDF</a></div>}
-    <div className="deliverable-groups">{delivery.groups.map((group) => {
+    {delivery.primary_pdf && <div className="primary-paper-row flex flex-wrap items-center gap-3 rounded-lg border p-4"><FileText className="size-5 text-muted-foreground" /><h3 className="mr-auto font-medium">论文 PDF</h3><Button variant="outline" onClick={onPaper}>阅读论文</Button><Button variant="outline" asChild><a href={resolveApiUrl(delivery.primary_pdf.download_url)} download><ArrowDownToLine />下载 PDF</a></Button></div>}
+    <div className="deliverable-groups space-y-3">{delivery.groups.map((group) => {
       const files = group.artifacts.filter((artifact) => artifact.id !== delivery.primary_pdf?.id);
-      return <details className="deliverable-group" key={group.key}><summary><FolderOpen size={19} /><span>{group.key === "paper" ? "论文源码与参考文献" : group.title}</span><span>{files.length}</span></summary>{files.length ? <OutputLinks artifacts={files} /> : <p>暂无文件</p>}</details>;
+      return <details className="deliverable-group min-w-0 rounded-md border p-4" key={group.key}><summary className="cursor-pointer text-sm font-medium"><span className="inline-flex items-center gap-2 align-middle"><FolderOpen className="size-4" />{group.key === "paper" ? "论文源码与参考文献" : group.title}<span className="font-normal text-muted-foreground">{files.length}</span></span></summary><div className="mt-4">{files.length ? <OutputLinks artifacts={files} /> : <p className="text-sm text-muted-foreground">暂无文件</p>}</div></details>;
     })}</div>
-    {!delivery.groups.length && !delivery.primary_pdf && <div className="empty-state">暂无成果文件</div>}
-    {delivery.checks.length > 0 && <details className="publication-checks"><summary>检查记录</summary><CheckList checks={delivery.checks} /></details>}
-    <button className="text-action history-link" onClick={onHistory}>过程文件与历史版本 <ArrowUpRight size={15} /></button>
+    {!delivery.groups.length && !delivery.primary_pdf && <div className="empty-state rounded-lg border border-dashed p-12 text-center text-muted-foreground">暂无成果文件</div>}
+    {delivery.checks.length > 0 && <details className="publication-checks rounded-md border p-4"><summary className="cursor-pointer text-sm font-medium">检查记录</summary><div className="mt-4"><CheckList checks={delivery.checks} /></div></details>}
+    <Button variant="outline" className="history-link" onClick={onHistory}>过程文件与历史版本 <ArrowUpRight /></Button>
   </section>;
 }

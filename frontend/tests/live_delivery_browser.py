@@ -23,14 +23,11 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin, urlparse
 
 from playwright.async_api import async_playwright, expect
+from report_assertions import assert_report_content, rendered_text
 
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def normalized(value):
-    return " ".join(value.split())
 
 
 def metric_count(value):
@@ -41,19 +38,6 @@ def metric_count(value):
     return int(
         isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     )
-
-
-def assert_report_content(text, report):
-    expected = [
-        report["summary"],
-        *report["findings"],
-        *report["changes_from_previous"],
-        *report["limitations"],
-    ]
-    for check in report["checks"]:
-        expected.extend([check["name"], check["detail"]])
-    for item in expected:
-        assert normalized(item) in normalized(text), f"Saved report text missing: {item[:100]}"
 
 
 def validate_bundle(data, run, pdf_hash):
@@ -127,7 +111,7 @@ async def inspect(args):
         browser = await pw.chromium.launch(
             headless=True,
             executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE"),
-            args=["--no-sandbox"],
+            args=["--no-sandbox", "--no-proxy-server"],
         )
         page = await browser.new_page(
             viewport={"width": 1440, "height": 1000}, accept_downloads=True
@@ -189,7 +173,7 @@ async def inspect(args):
             assert run["workflow_version"] == catalog["workflow_version"]
             assert len(catalog["stages"]) == 23 and len(catalog["phases"]) == 8
             await page.goto(f"{args.origin}/?run={args.run_id}")
-            await page.get_by_role("tab", name="研究进度", exact=True).click()
+            await page.get_by_role("tab", name="流程", exact=True).click()
             await expect(page.locator(".stage-row")).to_have_count(23)
             await expect(page.locator(".workflow-phase")).to_have_count(8)
             checks["stage_catalog"] = {"status": "passed", "stages": 23, "phases": 8}
@@ -199,25 +183,11 @@ async def inspect(args):
                 report = stage.get("report")
                 if not report:
                     continue
-                phase_title = next(
-                    item["title"] for item in catalog["phases"] if item["key"] == stage["phase"]
-                )
-                phase = page.locator(".workflow-phase").filter(
-                    has=page.locator("h3").filter(
-                        has_text=re.compile("^" + re.escape(phase_title) + "$")
-                    )
-                )
-                if await phase.get_attribute("open") is None:
-                    await phase.locator("summary").click()
-                row = page.locator(".stage-row").filter(
-                    has=page.locator("strong").filter(
-                        has_text=re.compile("^" + re.escape(stage["title"]) + "$")
-                    )
-                )
+                row = page.locator(".stage-row").filter(has_text=stage["title"])
                 await row.click()
-                panel = page.locator(".stage-detail-panel")
+                panel = page.locator(".stage-report")
                 try:
-                    await expect(panel.locator(".report-summary")).to_have_text(report["summary"])
+                    await expect(panel.locator(".report-summary")).to_have_text(rendered_text(report["summary"]))
                     assert_report_content(await panel.inner_text(), report)
                     for artifact_id in report["artifact_ids"]:
                         artifact = next(
@@ -255,8 +225,8 @@ async def inspect(args):
             await page.screenshot(path=str(output / "workflow-desktop.png"), full_page=True)
             await mobile_image("workflow")
             for tab, phases in [
-                ("文献来源", {"literature", "hypothesis"}),
-                ("实验结果", {"experiment_design", "experiment_execution", "analysis"}),
+                ("文献", {"literature", "hypothesis"}),
+                ("实验", {"experiment_design", "experiment_execution", "analysis"}),
             ]:
                 await page.get_by_role("tab", name=tab, exact=True).click()
                 section = page.locator(".workflow-reports-section")
@@ -276,7 +246,7 @@ async def inspect(args):
                         await panel.locator("summary").click()
                     assert_report_content(await panel.inner_text(), stage["report"])
                     observed.append(stage["report"]["id"])
-                label = "literature" if tab == "文献来源" else "experiment"
+                label = "literature" if tab == "文献" else "experiment"
                 checks[label + "_view"] = {
                     "status": "passed" if saved else "pending",
                     "report_ids": observed,
@@ -322,7 +292,7 @@ async def inspect(args):
             }
             if delivery["primary_pdf"]:
                 selected_ids.add(delivery["primary_pdf"]["id"])
-            await page.get_by_role("tab", name="最终成果", exact=True).click()
+            await page.get_by_role("tab", name="文件", exact=True).click()
             final_panel = page.locator(".artifacts-section")
             for group in await final_panel.locator(".deliverable-group").all():
                 if await group.get_attribute("open") is None:
@@ -359,7 +329,7 @@ async def inspect(args):
                 await expect(
                     page.get_by_role("button", name="下载完整成果包", exact=True)
                 ).to_be_disabled()
-            await page.get_by_role("tab", name="过程与历史", exact=True).click()
+            await page.get_by_role("tab", name="记录", exact=True).click()
             for artifact in run["artifacts"]:
                 if artifact["state"] != "failed":
                     artifact_url = urljoin(args.origin, artifact["download_url"])
@@ -371,7 +341,7 @@ async def inspect(args):
                 "registered_files": len(run["artifacts"]),
             }
             await mobile_image("history")
-            await page.get_by_role("tab", name="论文预览", exact=True).click()
+            await page.get_by_role("tab", name="论文", exact=True).click()
             pdf = delivery["primary_pdf"]
             checks["final_pdf"] = {"status": "pending", "reason": "No final PDF is selected yet."}
             if pdf:
@@ -385,7 +355,7 @@ async def inspect(args):
                 preview = await response.body()
                 assert preview.startswith(b"%PDF-") and sha256(preview) == pdf["sha256"]
                 async with page.expect_download() as download_info:
-                    await page.locator(".paper-section .content-heading a[download]").click()
+                    await page.get_by_role("link", name="下载 PDF", exact=True).click()
                 download = await download_info.value
                 paper_path = output / "paper.pdf"
                 await download.save_as(paper_path)
@@ -410,7 +380,7 @@ async def inspect(args):
                 await page.screenshot(path=str(output / "paper-desktop.png"), full_page=True)
                 await mobile_image("paper")
                 if delivery["status"] == "ready":
-                    await page.get_by_role("tab", name="最终成果", exact=True).click()
+                    await page.get_by_role("tab", name="文件", exact=True).click()
                     async with page.expect_download() as download_info:
                         await page.get_by_role("button", name="下载完整成果包", exact=True).click()
                     download = await download_info.value
@@ -428,7 +398,7 @@ async def inspect(args):
                     }
             else:
                 await expect(
-                    page.get_by_role("heading", name="当前还没有可预览的 PDF", exact=True)
+                    page.get_by_text("当前还没有可预览的 PDF", exact=True)
                 ).to_be_visible()
                 assert await page.locator(".pdf-viewer iframe").count() == 0
             final = await snapshot()
