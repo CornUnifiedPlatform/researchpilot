@@ -15,12 +15,12 @@
   "branch": "feat/shadcn-workbench",
   "base_branch": "fix/model-deadline-recovery",
   "worktree_path": "/tmp/researchpilot-shadcn-workbench",
-  "commit": null,
+  "commit": "fad4c9f",
   "pr_url": null,
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "Official shadcn rebuild deployed; both full browser configurations and real read-only public checks pass. API and live research state preserved.",
   "meta": {}
 }

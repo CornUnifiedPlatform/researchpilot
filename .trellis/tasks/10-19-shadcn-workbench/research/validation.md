@@ -22,4 +22,8 @@
 - Final full browser suites: PASS in same-origin mode (`5174`) and separate API-origin mode (`5175`→`8765`), 32 scenario groups each, zero browser errors. Evidence JSON and screenshots in `/tmp/researchpilot-shadcn-browser/{same-origin,separate-origin}/`.
 - Browser test Python compilation and Ruff excluding the suite's existing long-line style (E501): pass. `git diff --check`: pass.
 - Read-only pre-deployment state comparison: all five tasks unchanged from baseline (status/stage/state/settings versions, usage, budgets, review nodes, approvals and revision).
-- Rollout has not happened yet.
+- Deployed implementation commit `fad4c9f` to the serving checkout on `feat/shadcn-workbench`. Restarted only the frontend (PID 4047631→1307788); API PID remains720889.
+- Local/public `/`, `/api/health` and `/api/workflow` all returned200. Repeated full public read-only sweep:5tasks×7tabs plus mobile, zero browser errors/mutations/viewport overflow.
+- Post-deployment comparison confirms all5research tasks preserve their exact status/stage/state/settings versions, budgets, usage, review selection, approval and revision.
+- Public URL: https://researchpilot.us-sanjose2.xsms.eu.org . Evidence: `research/deployment.json`, public browser screenshots `/tmp/researchpilot-shadcn-visual/`.
+- No backend/API/hook source changed, no new model call or research execution was triggered. Full scientific completion/PDF acceptance is outside this UI task; the pre-existing Huber failure remains unchanged.

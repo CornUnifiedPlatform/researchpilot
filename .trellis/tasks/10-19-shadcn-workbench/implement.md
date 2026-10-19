@@ -31,4 +31,5 @@ Official source components actually used; no sample charts/accounts/slogans; all
 - [x] Isolated implementation, official source/license integration and all views rebuilt.
 - [x] Frontend typecheck/build, independent review, both full browser configurations and actual read-only inspections passed.
 - [x] Specs and source provenance updated.
-- [ ] Frontend-only rollout, public smoke, commit/archive/journal completion.
+- [x] Frontend-only rollout and public smoke; implementation committed as fad4c9f.
+- [ ] Archive/journal completion.
