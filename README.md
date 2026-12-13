@@ -1,23 +1,59 @@
 # ResearchPilot
 
-ResearchPilot 是前后端分离的科研工作台：采用固定版本 AutoResearchClaw 的 23 阶段研究核心，通过真实的 openJiuwen 0.1.19 Swarmflow 执行模型角色，支持自动研究和每阶段人工审核。
+ResearchPilot 是一个面向研究生和小型科研团队的科研智能体工作台。基于 **openJiuwen 0.1.19 Swarmflow** 执行多角色智能体协作，覆盖从课题立项、文献调研、研究假设、实验设计、隔离执行、数据分析、论文写作到同行评审与复现包交付的 23 个研究阶段，并支持研究者在关键节点随时介入审核与修改。
 
-任务内可切换自动和手动模式。自动模式执行文献检索、研究设计、CPU 实验、分析、写作、评审和修订，并在用户选定的阶段完成后等待审核；手动模式每阶段保存报告并等待批准。也可提出修改后重做，重新连接或恢复运行不会自动批准。
+- **在线体验**：[https://researchpilot.us-sanjose2.xsms.eu.org/](https://researchpilot.us-sanjose2.xsms.eu.org/)
+- **开源仓库**：[https://github.com/CornUnifiedPlatform/researchpilot](https://github.com/CornUnifiedPlatform/researchpilot)
+- **参赛团队**：潮玉米的团队（首届 openJiuwen 智能体创新大赛）
 
-论文以 **PDF** 为主要成果，并提供排版源码、可复现程序、数据和图表。最终成果与过程/历史分开。引用、证据、编译、排版和评审问题未通过时，保存草稿并阻止最终发布。
+## 核心特性
 
-## 本地启动
+1. **端到端 23 阶段科研闭环**：将一次研究划分为研究范围、文献与知识、综合与假设、实验设计、实验执行、分析与决策、论文写作与评审、质量核验与交付 8 大环节、23 个阶段，自动保存每个阶段的报告、中间产物与运行日志。
+2. **基于 openJiuwen Swarmflow 的多角色协同**：利用 `openjiuwen==0.1.19` 的 `run_swarmflow`、`DeepAgentSpec`、`WorkflowObserver`、`BudgetLedger`、`AbortSignal`、`InProcessMessager` 及 `Runner` 回调框架，统一调度文献分析、代码编写、数据分析、论文撰写与评审角色，实时同步进度、模型用量和重试诊断。
+3. **自动 / 手动混合运行与人工修订**：支持自动推进并在指定审核节点（如研究假设、实验设计、论文初稿）暂停确认，也支持全手动逐阶段审批；提出修改意见时可指定回退阶段，保留历史修订记录方便对比。
+4. **受限容器隔离执行**：生成的实验代码与 LaTeX 论文编译均在无网络、无密钥、资源受限的 Docker 容器中运行，避免污染宿主机环境。
+5. **结构化成果与一键复现包**：最终交付完整论文 PDF 以及配套源码、实验代码、原始数据、图表与清单：
+   ```text
+   paper.pdf
+   paper-source/
+   code/
+   data/
+   figures/
+   README.md
+   manifest.json
+   ```
 
-需要 Linux、Python 3.12、uv、Node.js 20+、Docker 和 Poppler（`pdfinfo`、`pdftotext`）。复制 `.env.example` 为本机 `.env`，设置模型提供方：
+## 快速启动
+
+### 环境要求
+
+- Linux，Python 3.12+，[uv](https://docs.astral.sh/uv/)
+- Node.js 20+ 与 npm
+- Docker（用于运行受限实验与 LaTeX 编译镜像 `researchpilot-cpu:1`）
+- Poppler（`pdfinfo`、`pdftotext`）
+
+### 方式一：一键启动脚本
+
+```bash
+cp .env.example .env
+# 编辑 .env，填写你的模型服务地址 OPENAI_API 与密钥 API_KEY
+bash scripts/start_local.sh
+```
+
+### 方式二：分步手动启动
+
+1. 配置环境变量（复制 `.env.example` 为 `.env`）：
 
 ```dotenv
 OPENAI_API=https://your-provider.example/v1
 API_KEY=your-secret
-RESEARCHPILOT_MODEL=gpt-5.6-terra
+RESEARCHPILOT_MODEL=gpt-6-astra
 RESEARCHPILOT_REASONING_EFFORT=xhigh
 RESEARCHPILOT_DATA_DIR=./data
 RESEARCHPILOT_EXECUTION_IMAGE=researchpilot-cpu:1
 ```
+
+2. 安装依赖、构建执行镜像并启动后端：
 
 ```bash
 uv sync --python /usr/bin/python3 --extra dev
@@ -25,45 +61,29 @@ docker build -t researchpilot-cpu:1 deploy/containers
 uv run researchpilot serve
 ```
 
-另开终端运行前端：
+3. 启动前端工作台：
 
 ```bash
 npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-默认工作台 `http://127.0.0.1:5173`，API `http://127.0.0.1:8000`。密钥只由后端读取。生成代码和 LaTeX 在受限容器执行，无网络、无密钥；容器不可用时不会回退到宿主机执行。
+启动后访问 `http://127.0.0.1:5173`（后端 API 默认 `http://127.0.0.1:8000`，健康检查 `GET /api/health`）。点击右上角「新建任务」即可直接选择内置的 3 个预设示例课题体验，或输入自定义研究问题与 CSV 数据。
 
-独立部署前端时设置 `VITE_API_ORIGIN`，后端以 `RESEARCHPILOT_CORS_ORIGINS` 配置允许的 origin。使用 Vite 同源代理时，以 `RESEARCHPILOT_API_ORIGIN` 指定代理后端。REST、SSE 和成果下载共用同一 API origin。
+独立部署前端时可通过 `VITE_API_ORIGIN` 指定后端地址，后端通过 `RESEARCHPILOT_CORS_ORIGINS` 配置允许的跨域来源；使用 Vite 同源代理时设置 `RESEARCHPILOT_API_ORIGIN`。
 
-## 研究与成果
+## openJiuwen 生态资产
 
-新课题默认按研究问题选择数据和 CPU 实验，不再限定为固定的分类矩阵。Wine、Digits 和受约束的数值分类 CSV 仍可选择。默认预算是 128 次模型请求、800,000 tokens 和 3,600 秒实验/编译时间；三项上限均可从网页任务“设置”调整，系统不会自行提高预算。
+项目沉淀了两个可独立复用、符合 openJiuwen Agentic Hub 规范的通用生态资产，位于 [ecosystem_assets/](ecosystem_assets/)：
 
-模型等待上限独立于这些累计预算，默认每次角色调用 15 分钟，可在新建任务或任务“设置”中改为 1–30 分钟，保存后用于下一次调用。报错显示已达到本地等待上限时，可提高此项后恢复；若提供方提前超时，应检查提供方服务或网络。提高 CPU、Token 或调用总数不会延长模型等待时间。恢复失败阶段会重新执行该阶段的角色调用，并保留已有用量及历史文件。
+- **Swarm Skill — [research-peer-review-swarm](ecosystem_assets/swarm-skills/research-peer-review-swarm/)**：多角色科研论文与实验证据对抗评审蜂群技能（方法评审员 + 证据与复现审计员 + 修订主席），附带可独立运行的数值/引用核验脚本。
+- **Skill — [reproducible-experiment-runner](ecosystem_assets/skills/reproducible-experiment-runner/)**：受限环境可复现实验执行与结构化指标核验技能，支持容器/隔离进程执行、超时控制、指标采集与 SHA-256 产物凭证生成。
 
-最终复现包入口明确：
+## 项目文档
 
-```text
-paper.pdf
-paper-source/
-code/
-data/
-figures/
-README.md
-manifest.json
-```
-
-旧八阶段记录保留为 `legacy-8-v1` 历史成果，需要继续时显式克隆到新工作流。旧示例见 [历史交付索引](deliverables/README.md)，不应当作为新版论文质量的验收证明。
-
-系统不保证正向结果、新颖发现或期刊录用。文献身份核验不等于论断获得支持，实际科学结论必须基于保存的来源和测量证据。
-
-## 文档
-
-- [使用指南](docs/usage.md)：启动、阶段审核、修改、恢复和成果下载
-- [API 契约](docs/api.md)：可供独立前端和命令行客户端使用的 REST/SSE 接口
-- [架构说明](docs/architecture.md)：状态、模型运行、隔离执行和出版边界
-- [部署说明](deploy/README.md)与[执行镜像](deploy/containers/README.md)
-- [第三方归属](THIRD_PARTY_NOTICES.md)：固定版本上游代码、补丁与许可证
-
-任务控制与界面重构的验收记录见 [集成验证](.trellis/tasks/archive/2026-10/10-18-task-controls-ui-redesign/research/integration-validation.md)。代码与界面测试、真实研究论文、复现和上游对照分别验收；功能列表本身不证明论文质量与上游相当。
+- [使用指南](docs/usage.md)：任务启动、阶段审核、修改重做、暂停恢复与成果下载
+- [API 契约](docs/api.md)：REST 与 SSE 接口说明
+- [架构说明](docs/architecture.md)：前后端分层、openJiuwen Swarmflow 运行机制与容器隔离边界
+- [前端界面说明](docs/frontend-ui.md)：工作台组件与交互设计
+- [部署说明](deploy/README.md) 与 [执行镜像说明](deploy/containers/README.md)
+- [第三方归属与许可](THIRD_PARTY_NOTICES.md)：开源依赖与上游许可证声明

@@ -53,10 +53,10 @@ RESTART_STAGES = ("literature", "plan", "writing")
 TERMINAL_STATUSES = {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 
-CallLimit = Annotated[int, Field(strict=True, ge=4, le=1_024)]
-TokenLimit = Annotated[int, Field(strict=True, ge=1_000, le=10_000_000)]
-CpuLimit = Annotated[int, Field(strict=True, ge=30, le=28_800)]
-ModelTimeoutLimit = Annotated[int, Field(strict=True, ge=60, le=1_800)]
+CallLimit = Annotated[int, Field(strict=True, ge=4)]
+TokenLimit = Annotated[int, Field(strict=True, ge=1_000)]
+CpuLimit = Annotated[int, Field(strict=True, ge=30)]
+ModelTimeoutLimit = Annotated[int, Field(strict=True, ge=60)]
 ReviewStages = Annotated[list[str], AfterValidator(canonical_review_stages)]
 
 
@@ -71,7 +71,7 @@ class BudgetInput(BaseModel):
 
 def budget_limits() -> dict[str, dict[str, int]]:
     return {
-        name: {"min": field["minimum"], "max": field["maximum"]}
+        name: {"min": field["minimum"]}
         for name, field in BudgetInput.model_json_schema()["properties"].items()
     }
 

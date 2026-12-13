@@ -98,6 +98,49 @@ def test_output_archive_rejects_nonregular_paths_without_importing(
     assert list(directory.iterdir()) == []
 
 
+async def test_allocated_timeout_reaches_container_and_wait_without_fixed_ceiling(
+    tmp_path, monkeypatch
+):
+    service = executor(tmp_path)
+    directory = project(tmp_path, "print('controlled')")
+    commands = []
+
+    async def command(args, **kwargs):
+        commands.append((args, kwargs))
+        if args[:2] == ["image", "inspect"]:
+            return {"returncode": 0, "stdout": "sha256:" + "a" * 64 + " cpu-offline-v1"}
+        # Simulate cancellation during the actual program, preserving cleanup.
+        return {"returncode": 0, "cancelled": True, "timed_out": False}
+
+    monkeypatch.setattr(service, "_command", command)
+    result = await service.run_project(
+        {"project_dir": str(directory), "timeout_seconds": 28_800_000},
+        workspace=tmp_path, cancelled=lambda: False,
+    )
+    creation = next(args for args, _ in commands if args[0] == "run")
+    assert "--ulimit=cpu=28800000:28800001" in creation
+    assert creation[-1] == "28800090"
+    assert any(kwargs.get("timeout") == 28_800_000 for _, kwargs in commands)
+    assert result["timeout_seconds"] == 28_800_000
+    assert result["cancelled"] and commands[-1][0][:2] == ["rm", "--force"]
+
+
+@live
+async def test_live_large_allocation_reaches_kernel_cpu_limit(tmp_path):
+    directory = project(tmp_path, (
+        "import resource\n"
+        "assert resource.getrlimit(resource.RLIMIT_CPU) == (28800000, 28800001)\n"
+        "print('large allocation accepted')\n"
+    ))
+    result = await executor(tmp_path).run_project(
+        {"project_dir": str(directory), "timeout_seconds": 28_800_000},
+        workspace=tmp_path, cancelled=lambda: False,
+    )
+    assert result["returncode"] == 0, result
+    assert "large allocation accepted" in result["stdout"]
+    assert result["timeout_seconds"] == 28_800_000
+
+
 @live
 async def test_live_science_network_secrets_and_resource_policy(
     tmp_path: Path,
@@ -252,6 +295,61 @@ else:
 
 
 @live
+async def test_live_workspace_allows_atomic_replacement_above_old_256mb_capacity(tmp_path):
+    directory = project(tmp_path, """
+from pathlib import Path
+for name in ('results.bin', 'results.tmp'):
+    with Path(name).open('wb') as stream:
+        for _ in range(140):
+            stream.write(b'x' * 1024 * 1024)
+Path('results.tmp').replace('results.bin')
+""")
+    result = await executor(tmp_path).run_project(
+        {"project_dir": str(directory)}, workspace=tmp_path, cancelled=lambda: False,
+    )
+    assert result["returncode"] == 0, result["stderr"]
+    assert (directory / "results.bin").stat().st_size == 140 * 1024 * 1024
+    assert not (directory / "results.tmp").exists()
+
+
+@live
+async def test_live_full_workspace_keeps_diagnostic_instead_of_becoming_code_repair(tmp_path):
+    directory = project(tmp_path, """
+from pathlib import Path
+with Path('results.tmp').open('wb') as stream:
+    for _ in range(20):
+        stream.write(b'x' * 1024 * 1024)
+""")
+    result = await executor(tmp_path, execution_output_mb=4).run_project(
+        {"project_dir": str(directory)}, workspace=tmp_path, cancelled=lambda: False,
+    )
+    assert result["returncode"] != 0
+    assert result["failure_code"] == "execution_workspace_full"
+    assert "4 MB" in result["failure_message"]
+    assert "results.tmp" in result["provenance"]["output_sha256"]
+
+
+def test_workspace_capacity_can_be_configured_without_a_fixed_upper_ceiling(tmp_path, monkeypatch):
+    from researchpilot.config import Settings
+
+    monkeypatch.setenv("RESEARCHPILOT_EXECUTION_OUTPUT_MB", "1536")
+    monkeypatch.setenv("RESEARCHPILOT_EXECUTION_LOG_BYTES", str(20 * 1024 * 1024))
+    settings = Settings.load(tmp_path)
+    assert GeneratedExecutionService(settings).output_bytes == 1536 * 1024 * 1024
+    assert GeneratedExecutionService(settings).max_output == 20 * 1024 * 1024
+
+
+@live
+async def test_live_large_scientific_log_completes_without_old_64kb_termination(tmp_path):
+    directory = project(tmp_path, "for n in range(10000): print('condition=cell seed=', n)")
+    result = await executor(tmp_path).run_project(
+        {"project_dir": str(directory)}, workspace=tmp_path, cancelled=lambda: False,
+    )
+    assert result["returncode"] == 0 and not result["output_limit_exceeded"]
+    assert len(result["stdout"]) > 65536 and len(result["stdout"].splitlines()) == 10000
+
+
+@live
 async def test_live_stdout_limit_and_unsafe_output_rejected(tmp_path: Path) -> None:
     directory = project(tmp_path, "while True: print('x' * 1024)")
     service = executor(tmp_path, execution_max_output_chars=2048)
@@ -259,6 +357,7 @@ async def test_live_stdout_limit_and_unsafe_output_rejected(tmp_path: Path) -> N
         {"project_dir": str(directory)}, workspace=tmp_path, cancelled=lambda: False
     )
     assert result["output_limit_exceeded"]
+    assert result["failure_code"] == "execution_log_limit"
     assert result["returncode"] != 0
     assert len(result["stdout"]) <= 2048
     (directory / "main.py").write_text("import os; os.symlink('/etc/passwd', 'leak')")

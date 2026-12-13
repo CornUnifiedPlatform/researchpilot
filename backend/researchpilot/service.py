@@ -236,19 +236,25 @@ class ResearchService:
             code = "research_failed"
             recoverable = True
 
+        message = message.strip()
         if self.settings.api_key:
             message = message.replace(self.settings.api_key, "[redacted]")
         message = re.sub(
-            r"(?i)(api[_-]?key|authorization|secret|password)(\s*[:=]\s*)[^\s,;]+",
+            r"""(?i)(api[_-]?key|authorization|secret|password)(["']?\s*[:=]\s*)"""
+            r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:Bearer\s+)?[^\s,;]+)""",
             r"\1\2[redacted]",
             message,
         )
         message = re.sub(r"\bsk-[A-Za-z0-9_-]{12,}\b", "[redacted]", message)
-        if not message or len(message) > 500:
+        if not message:
             message = (
                 "The research workflow failed. Inspect the saved stage events and resume "
                 "after correcting the issue."
             )
+        elif len(message) > 4000:
+            # Keep the leading cause and final exception after sanitizing the entire
+            # message; replacing long diagnostics erased actionable stage failures.
+            message = f"{message[:3000]}\n… [message shortened] …\n{message[-900:]}"
         return RunError(
             code=code,
             message=message,

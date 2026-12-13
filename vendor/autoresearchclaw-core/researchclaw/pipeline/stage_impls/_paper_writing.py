@@ -150,11 +150,21 @@ def _execute_paper_outline(
 def _collect_raw_experiment_metrics(run_dir: Path) -> tuple[str, bool]:
     """Use the exact selected execution; never re-rank historical attempts."""
     from researchclaw.experiment.selection import selected_experiment
+    from researchclaw.llm.client import has_complete_evidence
+
+    if has_complete_evidence():
+        return (
+            "\nThe authoritative selected scientific evidence message supplies the exact "
+            "selected execution, condition identities, aggregate results, "
+            "computed analyses and raw source locators. Use recorded analysis tables for claims. "
+            "Do not infer replication from container execution count.\n",
+            True,
+        )
 
     selected = selected_experiment(run_dir)
     return (
         "\n\nACTUAL SELECTED EXPERIMENT DATA (use these measured values):\n"
-        + json.dumps(selected, ensure_ascii=False, indent=2)
+        + json.dumps(selected, ensure_ascii=False)
         + "\nEvery numerical result must be grounded in the selected measurements. "
         "Container execution count is not the number of scientific trials or seeds. "
         "Describe replication only from the executed protocol and recorded outputs; "
@@ -1152,6 +1162,9 @@ def _execute_paper_draft(
     llm: LLMClient | None = None,
     prompts: PromptManager | None = None,
 ) -> StageResult:
+    from researchclaw.llm.client import has_complete_evidence
+
+    complete_evidence_supplied = has_complete_evidence()
     outline = _read_prior_artifact(run_dir, "outline.md") or ""
     preamble = _build_context_preamble(
         config,
@@ -1244,7 +1257,7 @@ def _execute_paper_draft(
 
             # R19-6 + R33: Inject condition summaries with CIs
             cond_summaries = exp_summary_parsed.get("condition_summaries", {})
-            if isinstance(cond_summaries, dict) and cond_summaries:
+            if isinstance(cond_summaries, dict) and cond_summaries and not complete_evidence_supplied:
                 cond_block = "\n\n## PER-CONDITION SUMMARY (use in Results tables)\n"
                 for cname, cdata in sorted(cond_summaries.items()):
                     cond_block += f"\n### {cname}\n"
@@ -1307,7 +1320,7 @@ def _execute_paper_draft(
 
             # R24: Method naming map — translate generic condition labels
             _cond_names = list(cond_summaries.keys()) if isinstance(cond_summaries, dict) and cond_summaries else []
-            if _cond_names:
+            if _cond_names and not complete_evidence_supplied:
                 naming_block = (
                     "\n\n## METHOD NAMING (CRITICAL — do NOT use generic labels in the paper)\n"
                     "The condition labels below come from the experiment code. In the paper, "
@@ -1399,7 +1412,7 @@ def _execute_paper_draft(
                 _dv = _ds_parsed.get(_key)
                 if isinstance(_dv, str) and _dv:
                     _datasets.add(_dv)
-            if _datasets:
+            if _datasets and not complete_evidence_supplied:
                 exp_metrics_instruction += (
                     "\n\n## ACTUAL EVALUATED DATASETS (HARD CONSTRAINT)\n"
                     "The following datasets/conditions were ACTUALLY tested in experiments:\n"
@@ -1666,7 +1679,9 @@ def _execute_paper_draft(
                 metric_name=config.experiment.metric_key,
                 metric_direction=_verified_registry.metric_direction,
             )
-            _condition_whitelist = build_condition_whitelist(_verified_registry)
+            _condition_whitelist = (
+                "" if complete_evidence_supplied else build_condition_whitelist(_verified_registry)
+            )
             if _prebuilt_tables:
                 _tables_block = "\n\n".join(t.latex_code for t in _prebuilt_tables)
                 exp_metrics_instruction += (
@@ -1690,6 +1705,8 @@ def _execute_paper_draft(
     # R4-2: Anti-fabrication data integrity instruction
     exp_metrics_instruction += (
         "\n\n## CRITICAL: Data Integrity Rules\n"
+        "- Use descriptive method names and exact condition identities from the selected "
+        "scientific evidence. Report only datasets and conditions that actually executed.\n"
         "- You may ONLY report numbers that appear in the experiment data above\n"
         "- If the experiment data is incomplete (fewer conditions than planned), report\n"
         "  ONLY the conditions that were actually run\n"
@@ -1763,8 +1780,11 @@ def _execute_paper_draft(
     citation_instruction = ""
     bib_text = _read_prior_artifact(run_dir, "references.bib")
 
-    # P3: Pre-verify citations before paper draft — remove hallucinated refs
-    if bib_text and bib_text.strip():
+    # The application evidence already contains the metadata-verified source
+    # registry. Re-querying those same services here adds a blocking network
+    # pass; final citation checks still bind manuscript keys to that registry.
+    # Standalone callers without that evidence retain the original lookup.
+    if bib_text and bib_text.strip() and not complete_evidence_supplied:
         from researchclaw.literature.verify import (
             filter_verified_bibtex,
             verify_citations as _verify_cit,

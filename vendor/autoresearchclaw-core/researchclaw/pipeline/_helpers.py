@@ -757,6 +757,50 @@ def _collect_json_context(
     return "\n\n".join(chunks)
 
 
+def _structured_condition_summaries(structured: dict) -> dict[str, dict[str, Any]]:
+    """Expose executed summary rows without pooling their factor dimensions.
+
+    Only declared metric summaries establish an aggregate. Unknown non-statistic
+    fields remain part of the condition identity; a missing field and null are
+    distinct. Per-seed records remain in the selected evidence, not re-averaged.
+    """
+    from researchclaw.experiment.evidence import expand_projection
+
+    analyses = structured.get("analyses", {})
+    if not isinstance(analyses, dict):
+        return {}
+    rows = expand_projection(analyses.get("metric_summaries", []))
+    if not isinstance(rows, list):
+        return {}
+    statistic_keys = {
+        "metric", "mean", "std", "lower", "upper", "n", "count", "min", "max",
+        "median", "sem", "ci95_low", "ci95_high", "bootstrap_seed",
+        "completed_fit_count", "warning_rate", "convergence_warning_rate",
+    }
+    summaries: dict[str, dict[str, Any]] = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or not isinstance(row.get("metric"), str):
+            continue
+        dimensions = {key: value for key, value in row.items() if key not in statistic_keys}
+        identity = json.dumps(dimensions, sort_keys=True, ensure_ascii=False,
+                              separators=(",", ":"), allow_nan=False)
+        summary = summaries.setdefault(identity, {
+            "dimensions": dimensions, "metrics": {}, "metric_summaries": {},
+            "source_rows": {},
+        })
+        metric = row["metric"]
+        if metric in summary["metric_summaries"]:
+            raise ValueError("Structured metric summaries duplicate a condition/metric identity")
+        summary["metric_summaries"][metric] = {
+            key: value for key, value in row.items() if key in statistic_keys and key != "metric"
+        }
+        summary["source_rows"][metric] = f"/analyses/metric_summaries/{index}"
+        mean = row.get("mean")
+        if isinstance(mean, (int, float)) and not isinstance(mean, bool) and math.isfinite(mean):
+            summary["metrics"][metric] = mean
+    return summaries
+
+
 def _collect_experiment_results(
     run_dir: Path,
     metric_key: str = "",
@@ -772,6 +816,17 @@ def _collect_experiment_results(
     selected = selected_experiment(run_dir)
     runs_data = [selected]
     structured_results = selected.get("structured_results")
+    if isinstance(structured_results, dict) and structured_results:
+        # A stdout scalar may pool distinct regimes or omit the full result
+        # table. Its min=max/one-run summary must not override structured data.
+        return {
+            "runs": runs_data,
+            "best_run": selected,
+            "structured_results": structured_results,
+            "condition_summaries": _structured_condition_summaries(structured_results),
+            "metrics_summary": {},
+            "latex_table": "",
+        }
 
     # Aggregate metrics across runs
     all_metric_keys: set[str] = set()
@@ -1056,7 +1111,7 @@ def _detect_runtime_issues(sandbox_result: Any) -> str:
             if any(
                 kw in line_stripped
                 for kw in (
-                    "Warning",
+                    "RuntimeWarning",
                     "Error",
                     "Traceback",
                     "Exception",
@@ -1074,51 +1129,8 @@ def _detect_runtime_issues(sandbox_result: Any) -> str:
                 + "\n".join(warning_lines[:15])
             )
 
-    # Check for identical metric values across all entries in stdout
-    # (e.g., all algorithms reporting convergence_rate=1.0)
-    stdout = getattr(sandbox_result, "stdout", "") or ""
-    if stdout:
-        from collections import Counter
-
-        metric_values_by_name: dict[str, list[float]] = {}
-        for line in stdout.splitlines():
-            line = line.strip()
-            if ":" not in line:
-                continue
-            parts = line.rsplit(":", 1)
-            if len(parts) != 2:
-                continue
-            try:
-                fval = float(parts[1].strip())
-            except (ValueError, TypeError):
-                continue
-            # Extract metric suffix (e.g. "convergence_rate" from "UCB (Stochastic) convergence_rate")
-            name = parts[0].strip()
-            metric_suffix = name.split()[-1] if name.split() else name
-            metric_values_by_name.setdefault(metric_suffix, []).append(fval)
-
-        for metric_name, vals in metric_values_by_name.items():
-            if len(vals) >= 3:
-                unique = set(vals)
-                if len(unique) <= 2:
-                    issues.append(
-                        f"DUMMY METRIC: '{metric_name}' has only {len(unique)} unique value(s) "
-                        f"across {len(vals)} entries ({unique}) — likely a placeholder. "
-                        f"Implement real measurement logic (e.g., track iterations to convergence)."
-                    )
-
-    # R5-3: Check for diverging loss values (fast-fail indicator)
-    for key, val in metrics.items():
-        try:
-            fval = float(val)
-            if "loss" in key.lower() and fval > 100:
-                issues.append(
-                    f"DIVERGING LOSS: '{key}' = {fval} (>100) — the optimization is "
-                    f"diverging. Reduce learning rate, check gradient computation, "
-                    f"or add gradient clipping."
-                )
-        except (TypeError, ValueError):
-            pass
+    # Equal outcomes and the absolute scale of a finite loss are scientific
+    # observations, not runtime failures. Assess them in the normal analysis.
 
     if not issues:
         return ""
@@ -1517,6 +1529,8 @@ def _multi_perspective_generate(
     roles: dict[str, dict[str, str]],
     variables: dict[str, str],
     perspectives_dir: Path,
+    *,
+    minimum_successes: int = 0,
 ) -> dict[str, str]:
     """Generate outputs from multiple debate perspectives.
 
@@ -1532,10 +1546,12 @@ def _multi_perspective_generate(
     if _os.environ.get("ARC_ABL_DISABLE_DEBATE", "").strip() == "1" and roles:
         first_key = next(iter(roles))
         roles = {first_key: roles[first_key]}
+        minimum_successes = min(minimum_successes, 1)
         logger.info("ARC_ABL_DISABLE_DEBATE=1 — debate collapsed to role %s", first_key)
 
     perspectives_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, str] = {}
+    failures: list[tuple[str, Exception]] = []
     for role_name, role_prompts in roles.items():
         try:
             system = _render(role_prompts["system"], variables)
@@ -1544,13 +1560,25 @@ def _multi_perspective_generate(
                 [{"role": "user", "content": user}],
                 system=system,
             )
-            results[role_name] = resp.content
+            if not isinstance(resp.content, str) or not resp.content.strip():
+                raise ValueError("Debate perspective returned no scientific content")
             (perspectives_dir / f"{role_name}.md").write_text(
                 resp.content, encoding="utf-8"
             )
+            results[role_name] = resp.content
             logger.info("Debate perspective '%s' generated (%d chars)", role_name, len(resp.content))
         except Exception as exc:  # noqa: BLE001
+            failures.append((role_name, exc))
             logger.warning("Debate perspective '%s' failed: %s", role_name, exc)
+    if len(results) < minimum_successes:
+        details = "; ".join(f"{role}: {type(error).__name__}: {error}" for role, error in failures)
+        message = (
+            f"Scientific debate produced {len(results)} usable perspectives; "
+            f"{minimum_successes} required."
+        )
+        if details:
+            message += " " + details
+        raise RuntimeError(message) from (failures[-1][1] if failures else None)
     if len(results) < 2:
         logger.error("Multi-perspective debate: only %d/%d roles succeeded", len(results), len(roles))
     return results
@@ -1561,15 +1589,27 @@ def _synthesize_perspectives(
     perspectives: dict[str, str],
     sub_prompt_name: str,
     prompts: PromptManager,
+    *,
+    evidence_context: str = "",
 ) -> str:
-    """Synthesize multiple perspective outputs into a unified result."""
+    """Synthesize perspectives, optionally checking the complete selected evidence."""
     parts = []
     for role_name, text in perspectives.items():
         parts.append(f"### Perspective: {role_name}\n{text}")
     combined = "\n\n---\n\n".join(parts)
     sp = prompts.sub_prompt(sub_prompt_name, perspectives=combined)
+    user = sp.user
+    if evidence_context:
+        user += (
+            "\n\n## Authoritative scientific evidence for synthesis\n"
+            "Check every quantitative statement and hypothesis conclusion against the complete "
+            "selected results and approved protocol below. Perspectives are interpretations, "
+            "not independent measurements. Preserve all condition identities, recorded uncertainty "
+            "and negative findings; resolve disagreements from these records.\n"
+            + evidence_context
+        )
     resp = llm.chat(
-        [{"role": "user", "content": sp.user}],
+        [{"role": "user", "content": user}],
         system=sp.system,
     )
     return resp.content

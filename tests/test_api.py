@@ -276,6 +276,35 @@ async def test_errors_and_budget_updates_are_typed_and_redacted(tmp_path):
         assert unchanged.status_code == 422
 
 
+async def test_long_stage_failure_reason_survives_api_round_trip(tmp_path):
+    settings = _settings(tmp_path)
+    reason = "Topic-experiment misalignment: the saved results need protocol review. "
+    evidence = "The scientific design is aligned, but output metadata needs correction. " * 14
+    action = "Check the result serialization against the recorded execution."
+
+    class LongFailingEngine:
+        async def execute(self, *args):
+            raise ServiceError(
+                "scientific_stage_failed",
+                f"{reason}{evidence}api_key={settings.api_key}; password=private-value; {action}",
+                500,
+                True,
+            )
+
+    service = ResearchService(settings, engine=LongFailingEngine())
+    async with _client(settings, service) as client:
+        run = await _create(client)
+        failed = await _wait(client, run["id"], "failed")
+        assert failed["error"]["code"] == "scientific_stage_failed"
+        assert failed["error"]["message"].startswith(reason + evidence)
+        assert failed["error"]["message"].endswith(action)
+        assert settings.api_key not in str(failed)
+        assert "private-value" not in str(failed)
+
+        reloaded = (await client.get(f"/api/runs/{run['id']}")).json()
+        assert reloaded["error"] == failed["error"]
+
+
 async def test_settings_api_preserves_pending_approval_and_detects_conflicts(tmp_path):
     settings = _settings(tmp_path)
     service = ResearchService(settings, engine=_StageEngine())
@@ -334,6 +363,36 @@ async def test_settings_api_preserves_pending_approval_and_detects_conflicts(tmp
         assert rejected.json()["error"]["code"] == "invalid_transition"
 
 
+async def test_large_budgets_roundtrip_without_resetting_usage_or_approval(tmp_path):
+    settings = _settings(tmp_path)
+    service = ResearchService(settings, engine=_StageEngine())
+    limits = {
+        "max_calls": 1_024_000,
+        "max_tokens": 8_000_000_000,
+        "cpu_seconds": 28_800_000,
+        "model_timeout_seconds": 1_800_000,
+    }
+    async with _client(settings, service) as client:
+        run = await _create(client, budgets=limits)
+        pending = await _wait(client, run["id"], "waiting_for_user")
+        service.store.add_usage(run["id"], calls=49, tokens=738081, cpu_seconds=7)
+        larger = {key: value * 1000 for key, value in limits.items()}
+        response = await client.patch(
+            f"/api/runs/{run['id']}/settings",
+            json={"expected_settings_version": 0, "budgets": larger},
+        )
+        assert response.status_code == 200
+        changed = response.json()
+        assert changed["budgets"] == larger
+        assert changed["settings_version"] == 1
+        assert changed["pending_approval"] == pending["pending_approval"]
+        assert changed["usage"] == {"calls": 49, "tokens": 738081, "cpu_seconds": 7}
+        reopened = SQLiteStore(settings).get_snapshot(run["id"])
+        assert reopened.budgets.model_dump() == larger
+        assert reopened.status == "waiting_for_user"
+        assert (await client.get(f"/api/runs/{run['id']}")).json() == changed
+
+
 async def test_settings_api_validation_metadata_and_legacy_mutation(tmp_path):
     settings = _settings(tmp_path)
     service = ResearchService(settings, engine=_StageEngine())
@@ -357,7 +416,7 @@ async def test_settings_api_validation_metadata_and_legacy_mutation(tmp_path):
             {
                 "expected_settings_version": 0,
                 "mode": "auto",
-                "budgets": {"model_timeout_seconds": 1801},
+                "budgets": {"model_timeout_seconds": "1801"},
             },
             {
                 "expected_settings_version": 0,
@@ -379,10 +438,10 @@ async def test_settings_api_validation_metadata_and_legacy_mutation(tmp_path):
         assert unchanged.budgets.model_timeout_seconds == 900
         config = (await client.get("/api/config/public")).json()
         assert config["budget_limits"] == {
-            "max_calls": {"min": 4, "max": 1024},
-            "max_tokens": {"min": 1000, "max": 10000000},
-            "cpu_seconds": {"min": 30, "max": 28800},
-            "model_timeout_seconds": {"min": 60, "max": 1800},
+            "max_calls": {"min": 4},
+            "max_tokens": {"min": 1000},
+            "cpu_seconds": {"min": 30},
+            "model_timeout_seconds": {"min": 60},
         }
         missing = await client.patch(
             "/api/runs/unknown/settings", json={"expected_settings_version": 0, "mode": "auto"}

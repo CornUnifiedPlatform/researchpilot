@@ -296,6 +296,57 @@ def test_unsafe_model_tex_is_rejected_before_compilation(bad):
         safe_markup(bad)
 
 
+@pytest.mark.parametrize("target", [
+    "data/results.json#/analyses/h1", "code/main.py",
+    "artifacts/audits/source/installed_sklearn_huber.py",
+])
+def test_packaged_evidence_links_and_conditional_math_are_valid(target):
+    safe_markup(r"$E[Y \mid X]$ " + f"[Evidence]({target})")
+
+
+@pytest.mark.parametrize("target", [
+    "data/../../etc/passwd", "data/%2e%2e/secret", "file:///etc/passwd",
+    "//example.org/private", "javascript:alert", "data/result%5cinput.json",
+])
+def test_packaged_evidence_links_cannot_escape_or_inject_tex(target):
+    with pytest.raises(PublicationError):
+        safe_markup(f"[Evidence]({target})")
+
+
+def test_absolute_value_display_math_is_not_a_markdown_table(tmp_path):
+    md = """# Conditional prediction
+
+## Abstract
+A conditional prediction calculation.
+
+## Method
+\\[
+|y-x^\\top\\beta|
+- \\epsilon s
+\\]
+
+The saved [source](artifacts/analysis.py) accompanies the calculation [@paperA].
+"""
+    render_paper(md, CitationRegistry(sources(), BIB), [], "en", tmp_path)
+    tex = (tmp_path / "paper.tex").read_text()
+    assert "\\begin{table}" not in tex
+    assert r"|y-x^\top\beta|" in tex
+    assert "code/artifacts/analysis.py" in tex
+
+
+def test_python_listing_preserves_escape_sequences_and_embedded_backticks(tmp_path):
+    listing = 'value = "\\n"\nif text.startswith("```"):\n    pattern = r"\\[.*?\\]"\n'
+    md = "# Source listing\n## Abstract\nA fixture.\n## Results\nEvidence [@paperA].\n\n"
+    md += "```python\n" + listing + "```\n"
+    render = render_paper(md, CitationRegistry(sources(), BIB), [], "en", tmp_path)
+    tex = (tmp_path / "paper.tex").read_text()
+    assert listing in tex
+    assert r"\begin{Verbatim}" in tex
+    assert all("startswith" not in anchor for anchor in render["prose_anchors"])
+    with pytest.raises(PublicationError):
+        safe_markup("```python\n" + r"\end{Verbatim}\input{private}" + "\n```\n")
+
+
 def test_rich_render_preserves_math_all_figures_and_supplementary_rows(tmp_path):
     context = make_context(tmp_path)
     output = tmp_path / "render"
@@ -399,6 +450,35 @@ def test_long_table_keeps_original_label_number_and_repeated_header(tmp_path):
     assert r"\endfirsthead" in tex and r"\endhead" in tex
 
 
+def test_publication_preserves_authored_supplement_table_labels(tmp_path):
+    md = "# Supplement\n## Abstract\nA fixture.\n## Results\nEvidence [@paperA].\n\n"
+    md += "Table S6a. Paired regret.\n\n| Method | Value |\n| --- | --- |\n| Huber | 0.3 |\n"
+    render_paper(md, CitationRegistry(sources(), BIB), [], "en", tmp_path)
+    tex = (tmp_path / "paper.tex").read_text()
+    assert r"\renewcommand{\thetable}{S6a}" in tex
+    assert r"\caption{Paired regret.}" in tex
+    assert r"\label{tab:S6a}" in tex
+
+
+def test_pdf_prose_anchors_can_span_a_full_float_page_without_losing_words():
+    from researchpilot.tools.publication.service import _prose_anchor_across_float_pages
+
+    prefix = "thedirectgeometrycontrastusesthehighercontaminationrate"
+    suffix = "principalamplitudeandthresholdindependentpredictors"
+    pages = ["Earlier prose. " + prefix, "Table S2a: " + "Measured values " * 200, suffix]
+    assert _prose_anchor_across_float_pages(prefix + suffix, pages)
+    assert not _prose_anchor_across_float_pages(prefix + "missingwords" + suffix, pages)
+    assert not _prose_anchor_across_float_pages(prefix + suffix, [prefix, "Other prose", suffix])
+
+
+def test_pdf_prose_anchors_allow_inserted_glyphs_but_not_missing_prose():
+    from researchpilot.tools.publication.service import _prose_anchor_present
+
+    anchor = "theprincipalestimatorsrepresentsquaredlossfitting"
+    assert _prose_anchor_present(anchor, anchor.replace("lossfitting", "lossP2fitting"))
+    assert not _prose_anchor_present(anchor, anchor.replace("squaredloss", "wrong"))
+
+
 def test_actual_figure_manifest_alias_and_id_reach_renderer(tmp_path, monkeypatch):
     import researchclaw.facade as facade
     from researchclaw.agents.figure_agent.integrator import IntegratorAgent
@@ -448,6 +528,7 @@ def test_actual_figure_manifest_alias_and_id_reach_renderer(tmp_path, monkeypatc
     )
     monkeypatch.setattr(facade, "_hash", lambda path: "identity")
     monkeypatch.setattr(facade, "_measurements", lambda root: [])
+    monkeypatch.setattr(facade, "selected_experiment", lambda root: {})
     selected = facade._publication_manifest(tmp_path, stage)["figures"]
     assert len(selected) == 1
     assert selected[0]["id"] == "effect-estimate"
@@ -458,7 +539,11 @@ def test_actual_figure_manifest_alias_and_id_reach_renderer(tmp_path, monkeypatc
     md = "## Title\nActual manifest fixture\n## Abstract\nA technical fixture.\n## Results\n"
     md += r"Evidence [@paperA] accompanies Figure \ref{fig:effect-estimate}." + "\n\n"
     md += "![An inspected effect estimate.](charts/actual-output.png)\n"
+    md += r"The manuscript also names this figure \ref{fig:study}." + "\n\n"
+    md += "| Label | Image |\n| --- | --- |\n"
+    md += "| `fig:study` | `charts/actual-output.png` |\n"
     render_paper(md, CitationRegistry(sources(), BIB), figures, "en", stage)
+    assert r"\label{fig:study}" in (stage / "paper.tex").read_text()
     tex = (stage / "paper.tex").read_text()
     assert r"\label{fig:effect-estimate}" in tex
     assert "fig:actual-output" not in tex

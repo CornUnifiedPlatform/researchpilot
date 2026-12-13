@@ -158,7 +158,7 @@ export interface PublicConfig {
   fallback_models: string[];
   datasets: DatasetOption[];
   default_budgets: BudgetLimits;
-  budget_limits?: Partial<Record<keyof BudgetLimits, { min: number; max: number }>>;
+  budget_limits?: Partial<Record<keyof BudgetLimits, { min: number }>>;
 }
 
 export interface HealthResponse {

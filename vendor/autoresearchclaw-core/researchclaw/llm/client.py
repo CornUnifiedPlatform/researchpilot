@@ -27,6 +27,14 @@ class LLMConfig:
     temperature: float = 0.7
 
 
+def has_complete_evidence() -> bool:
+    """Whether the application supplies authoritative selected evidence on each call."""
+    try:
+        return bool(runtime().context.get("complete_evidence"))
+    except RuntimeError:
+        return False
+
+
 class LLMClient:
     def __init__(self, config=None, *, role="researcher"):
         self.config = config or LLMConfig()
@@ -64,7 +72,12 @@ class LLMClient:
         )
         if instruction:
             constraints += (
-                "\nEffective user feedback for this execution (must be addressed):\n" + instruction
+                "\nEffective user feedback for this execution (requirements must be addressed):\n"
+                + instruction
+                + "\nDiagnostic errors in this feedback describe earlier attempts. Determine whether "
+                "they still apply from the current code and its matching execution receipts. "
+                "Do not treat historical failures as current findings, or successful execution "
+                "as proof that the scientific requirements have been satisfied."
             )
         data = context.get("dataset")
         if data and data != "auto":
@@ -77,8 +90,11 @@ class LLMClient:
             messages = list(messages) + [
                 {
                     "role": "user",
-                    "content": "Complete scientific evidence (authoritative; earlier abbreviated context must not override these records):\n"
-                    + json.dumps(context["complete_evidence"], ensure_ascii=False),
+                    "content": "Selected scientific evidence and statistical summaries (authoritative; "
+                    "full raw records remain at the cited artifact paths; do not claim row-by-row review):\n"
+                    + json.dumps(
+                        context["complete_evidence"], ensure_ascii=False, separators=(",", ":")
+                    ),
                 }
             ]
         if context["stage"] in {"paper_outline", "paper_draft", "paper_revision"}:

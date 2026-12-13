@@ -24,10 +24,10 @@ export function settingsValues(mode: RunSnapshot["mode"], review: string[], budg
 }
 
 export const defaultLimits = {
-  max_calls: { min: 4, max: 1024 },
-  max_tokens: { min: 1000, max: 10000000 },
-  cpu_seconds: { min: 30, max: 28800 },
-  model_timeout_seconds: { min: 60, max: 1800 },
+  max_calls: { min: 4 },
+  max_tokens: { min: 1000 },
+  cpu_seconds: { min: 30 },
+  model_timeout_seconds: { min: 60 },
 };
 
 function minutesToSeconds(value: string, label: string) {
@@ -49,8 +49,8 @@ export function parseSettings(values: SettingsValues, config: PublicConfig | nul
   for (const key of Object.keys(budgets) as (keyof BudgetLimits)[]) {
     const value = budgets[key];
     const label = { max_calls: "模型调用上限", max_tokens: "Token 上限", cpu_seconds: "CPU 时间上限（秒）", model_timeout_seconds: "模型等待上限（秒）" }[key];
-    if (!Number.isSafeInteger(value) || value < limits[key].min || value > limits[key].max) {
-      throw new Error(`${label}需为 ${limits[key].min.toLocaleString()}–${limits[key].max.toLocaleString()} 之间的整数。`);
+    if (!Number.isSafeInteger(value) || value < limits[key].min) {
+      throw new Error(`${label}需为不小于 ${limits[key].min.toLocaleString()} 的有效整数。`);
     }
   }
   return { mode: values.mode, review_stages: values.review_stages, budgets };
@@ -67,10 +67,10 @@ export function SettingsFields({ values, onChange, catalog, config, disabled = f
   const limits = { ...defaultLimits, ...config?.budget_limits };
   const set = <K extends keyof SettingsValues>(key: K, value: SettingsValues[K]) => onChange({ ...values, [key]: value });
   const budgetFields = [
-    { key: "max_calls", label: "模型调用上限", min: limits.max_calls.min, max: limits.max_calls.max, step: "1" },
-    { key: "max_tokens", label: "Token 上限", min: limits.max_tokens.min, max: limits.max_tokens.max, step: "1" },
-    { key: "cpu_minutes", label: "CPU 时间上限（分钟）", min: limits.cpu_seconds.min / 60, max: limits.cpu_seconds.max / 60, step: "any" },
-    { key: "model_timeout_minutes", label: "模型等待上限（分钟）", min: limits.model_timeout_seconds.min / 60, max: limits.model_timeout_seconds.max / 60, step: "any" },
+    { key: "max_calls", label: "模型调用上限", min: limits.max_calls.min, step: "1" },
+    { key: "max_tokens", label: "Token 上限", min: limits.max_tokens.min, step: "1" },
+    { key: "cpu_minutes", label: "CPU 时间上限（分钟）", min: limits.cpu_seconds.min / 60, step: "any" },
+    { key: "model_timeout_minutes", label: "模型等待上限（分钟）", min: limits.model_timeout_seconds.min / 60, step: "any" },
   ] as const;
   return <div className="settings-fields space-y-8">
     <fieldset disabled={disabled} className="mode-field min-w-0 space-y-4">
@@ -87,7 +87,7 @@ export function SettingsFields({ values, onChange, catalog, config, disabled = f
       <div className="budget-fields clear-both grid grid-cols-1 gap-4 sm:grid-cols-2">
         {budgetFields.map((field) => <div key={field.key} className="space-y-2">
           <Label htmlFor={`${id}-${field.key}`} className="text-sm font-normal">{field.label}</Label>
-          <Input id={`${id}-${field.key}`} type="number" required min={field.min} max={field.max} step={field.step} disabled={disabled} value={values[field.key]} onChange={(event) => set(field.key, event.target.value)} />
+          <Input id={`${id}-${field.key}`} type="number" required min={field.min} step={field.step} disabled={disabled} value={values[field.key]} onChange={(event) => set(field.key, event.target.value)} />
         </div>)}
       </div>
     </fieldset>

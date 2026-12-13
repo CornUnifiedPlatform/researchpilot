@@ -137,6 +137,36 @@ validation and when an attempt fails, with exact input/execution hashes; retaini
 failed work does not make it current valid scientific output. A zero process exit
 without the required measurements cannot establish experiment success.
 
+Code-generation scientific review must receive the full approved plan and current
+source, together with parent-owned execution receipts matched to those source
+hashes and verified output hashes. Historical user diagnostics remain repair
+requirements to recheck, not facts about the newly executed program. An exit-zero
+receipt establishes execution only: it cannot override a wrong estimator,
+normalization, endpoint, or negative-result decision. Any code changed after
+execution must be re-executed before its alignment review can pass.
+
+An empty-body resume may recover the latest failed code-generation candidate only
+within the same run/revision, unchanged dependency manifest, and effective repair
+instructions. Copy registered, hash-verified source files into the new attempt as
+unverified candidate code; record the source execution identity and save candidate
+experiment sources before validation so another interruption retains recoverable
+code. Run fresh static, isolated execution and scientific checks. Never restore failed metrics as current
+evidence or mark a previous failed report successful. New revisions or changed
+inputs require a fresh generation path; changed registered bytes must be rejected.
+
+Large-file repairs may use unique exact source edits, then validate the resulting
+complete files with the same syntax, interface and completeness checks as full
+replacements. Missing/ambiguous matches or unknown files must reject the entire
+repair, preserving the prior candidate. Do not ask a model to emit a many-thousand-
+line replacement within an output allowance too small to contain it.
+
+Service error redaction must precede diagnostic bounding. Preserve meaningful
+long causes (currently up to 4,000 characters, then leading cause and final
+exception); message length alone must never replace a known cause with a generic
+failure. Regression checks cover historical errors plus current successful
+receipts, changed-code receipt rejection, real scientific disagreement, recovery
+context/hash isolation, atomic exact edits, and long redacted API error round trips.
+
 Scientific selection is a single evidence contract. Analysis, writing, review,
 tables and export must consume the same selected successful execution, code hashes
 and measurements; they must not independently choose the richest/newest/largest
@@ -146,6 +176,141 @@ even if partial stdout contains a numerically better score. Keep metric, conditi
 dataset/regime and seed identities separate when aggregating; do not guess which
 path component denotes a seed or mix distinct metric families into one table.
 Undefined/nonfinite required measurements are failures, never numeric zero.
+
+Structured result discovery belongs to the selected-execution boundary. A nested
+`artifacts/results.json` is eligible only when its bytes match the selected project
+and parent execution output hashes. Multiple result documents require an explicit
+selection; do not guess by filename depth, size or modification time. The selected
+experiment context retains the verified numeric `returncode`, receipt path and SHA-256;
+`status=completed` alone must not hide existing execution evidence from reviewers.
+Model inputs use `project_model_results`: retain computed aggregate analyses,
+condition identities, uncertainty, negative findings and exact artifact locators;
+replace large per-seed outcome/audit arrays with descriptive summaries and file
+references. This is an explicitly summarized view, not a claim of row-by-row
+review. Complete lossless projections and measurement indexes remain available to
+tools and export. Do not resend raw tables or duplicate stdout on every model call.
+
+When `has_complete_evidence()` is true, the quality-gate prompt must refer to the
+authoritative evidence injected by `LLMClient`, without serializing a second copy
+of `experiment_summary.json`. That legacy summary contains the same record tables
+and repeated condition dictionaries. Keep the full summary fallback when no
+complete evidence is supplied. `test_structured_writer_evidence.py` checks both
+paths through the actual quality-gate request and model-message boundary.
+
+Structured measurement IDs are `m` followed by their original JSON pointer;
+execution identity is separate. A model can cite a compact table's original row
+and column without a duplicate list of every scalar. Export includes the exact
+canonical document at `data/results.json`, including when execution wrote it in a
+subdirectory. Full measurement indexes stay in artifacts, not oversized IPC
+payloads. Publication and independent downloaded-package checks cache each raw
+JSON/CSV parse only within one validation call, while checking every value and
+locator; a subsequent check must reread changed files. Conflicting repeated stdout
+metric identities are rejected instead of silently overwriting earlier values.
+
+When structured analyses exist, stdout method averages cannot substitute for
+factor-specific summaries or uncertainty. Tables and the numeric registry retain
+the recorded comparison identities, intervals and negative results; they must not
+invent a global scalar ranking for a factorial study. Repair prompts must request
+the same explicit filename or exact-edit format accepted by their parser.
+
+With authoritative complete evidence attached to every draft request, do not also
+expand the same condition summaries, dataset/condition names and condition whitelist
+into the section instructions. Retain warnings, scientific writing constraints and
+the summarized selected analysis projection. The legacy path without injected
+evidence must retain these lists. Prompt-boundary tests verify preserved aggregate
+findings and complete raw-data locators.
+
+When research-decision feedback requests additive analyses without a unique scalar
+ranking metric, stage 13 verifies successful execution, matching source/result
+hashes, unchanged original measurements/protocol and newly saved analysis fields.
+It selects these additions with `review_status=pending_analysis` and selection
+basis `executed_additive_revision_pending_analysis`. Scientific assessment belongs
+to the existing stages 14/15: do not add a second global/per-seed model review loop.
+Execution eligibility is not scientific approval; preserve unresolved issues and
+negative findings for analysis. Changed measurements and failed executions remain
+ineligible. Scalar optimization retains its existing selection rule.
+The research-decision route REFINE re-executes experiments, so reserve it for
+unresolved computational defects or missing required measurements. Correcting
+descriptions, metric names, captions or reporting coverage belongs to subsequent
+writing/revision, with explicit required actions. Explained equal outputs and
+negative/inconclusive hypotheses do not themselves require another experiment.
+Refinement generation may explicitly add complete Python modules (for example,
+an audit module imported by the entry point). Its parser must accept these additions
+atomically with accompanying changes, while retaining safe-path, syntax, interface
+and completeness validation. Bounded repair/exact-edit callers retain their default
+existing-file restriction; silently rejecting an added module and executing the
+unchanged project does not implement the requested scientific revision.
+Placeholder detection distinguishes a standalone ellipsis expression from legitimate
+NumPy indexing (`array[..., None]`, `array[..., 0]`) and variadic type annotations.
+Rejecting every `ast.Constant(Ellipsis)` incorrectly rejects complete vectorized
+scientific code. Tests must keep unfinished `pass`/`...` function bodies rejected
+while accepting those valid expression uses.
+A failed or interrupted stage-13 attempt retains reusable source. On resume,
+verify run/revision, dependency/instruction context and registered file hashes,
+then restore the latest complete `experiment_vN` Python draft. Earlier added
+modules must survive later partial edits. If no complete draft exists, replay
+source replies in order; ignore execution records as source. Never restore old
+measurements or approval. Always execute the restored source afresh and apply the
+current stage checks. A prior execution or scientific rejection is feedback for
+repair, not a reason to throw away the generated code.
+Normal pause records source checkpoints after worker cleanup; it must preserve
+complete drafts as well as model receipts. Modified hashes, symlinks, new revisions
+or changed dependencies prevent automatic reuse.
+Generated literal `apply_audit_patch.py` edit tables can be materialized as exact
+source edits before isolation without executing generated Python on the host.
+This supports a generated setup step while keeping input/output source stable.
+Missing or ambiguous anchors reject the edit atomically.
+
+Isolated working storage defaults to 1 GiB, configurable through
+`RESEARCHPILOT_EXECUTION_OUTPUT_MB`. Atomic result replacement requires simultaneous
+space for the old result, new temporary result and other artifacts; a 256 MiB
+fixed working disk rejected the complete Huber audit despite successful fitting.
+The parent records `execution_workspace_full` with retained output provenance;
+the sandbox saves this receipt and propagates the typed port error before any
+model code-repair request. Live regression tests cover a replacement whose peak
+exceeds 256 MiB and an actual small-filesystem ENOSPC failure.
+Stdout/stderr capture defaults to 16 MiB, configurable with
+`RESEARCHPILOT_EXECUTION_LOG_BYTES` and no fixed application maximum. An exceeded
+allocation reports `execution_log_limit` and stops before code repair. It never
+counts as an RC0 receipt, even if results were written before log output overflowed.
+Test ordinary scientific reporting beyond the former 64 KiB ceiling as well as
+genuine overflow at a deliberately small allocation.
+For an additive audit, aggregate `fitting_status.elapsed_seconds` and the pilot's
+`projected_total_seconds` naturally change on a fresh execution. Record both old
+and new timing values. Keep all completion/failure counts and statuses exact, and
+continue requiring every scientific CPU/timing measurement in the outcome and fit
+records to match. An execution-time prediction must not reject unchanged science.
+When canonical outcome/analysis evidence is included, the additive-review prompt
+must not repeat the entire stdout-derived condition metric map; retain the RC0,
+source/result hashes and metric count instead. The raw receipt remains available.
+Compact tables may encode canonical `task:{...}` IDs with `json_string_columns`
+and nested object fields with `record_columns`. Both use the same original row
+index, must decode exactly (including Unicode, missing/null and serialization),
+and must be smaller than their unencoded representation. Validate full real
+analysis round trips; never truncate rows to satisfy a provider input limit.
+Scientific review locators may be original JSON pointers or the exact canonical
+`data/results.json#/<pointer>` fragment form. Normalize only that known artifact
+prefix and resolve against the verified candidate; arbitrary file references
+remain invalid. Keep the original response file unchanged. A locator/schema
+failure must retain the substantive reviewer reason and checks in repair feedback
+instead of replacing a real scientific rejection with a generic format error.
+Scientific refinement keeps the latest failed draft as repair context, separately
+from selected source/results. New source must execute successfully before selection.
+Historical scoped review receipts remain readable and hash-verified; new runs do not
+create mandatory per-seed review scopes. Full raw data remain in exported artifacts.
+Writing evidence must also omit duplicate stdout/metric maps from both experiment
+and selection when canonical outcomes exist. Test this at the actual prompt
+boundary: a small fixture alone does not expose million-token duplication.
+Provider context-window/string-capacity failures are `model_context_exceeded`;
+stop identical retries and explain that cumulative budget/wait increases cannot
+change the provider's per-request capacity. Do not invent an undocumented context
+limit. Use the real study for offline payload size and exact-record preflight.
+
+A model transport failure before any scientific review reply may reuse the exact
+source from its sole successful execution, provided the review input exists,
+there is no review response/verdict, and the registered failure is a model error.
+Fresh isolation and the current stage checks remain required; successful old
+measurements and approvals are never copied into the new attempt.
 
 Code-generation and refinement prompts must preserve the approved experimental
 protocol: exact seed identities/counts, conditions, parameter grids and required
@@ -168,6 +333,44 @@ manifest cannot fall back to every image on disk. Remove/quarantine expected old
 output files before rendering, then verify the new execution actually produced
 the selected image. Do not insert placeholder framework-diagram references when
 the configured pipeline cannot generate them.
+Publication review may correct a working report title/caption to match the actual
+plotted statistic, recording original metadata alongside the approved publication
+metadata. Do not rerun valid experiments for a corrected external label. Incorrect
+labels inside the image or unsupported data still require correction. When stage 14
+fails after completing analysis, resume its registered, hash-verified analysis and
+perspectives only with identical revision, inputs and instructions; perform the
+pending figure review afresh and preserve the prior rejected review as history.
+If a reply already exists for the identical figure input, reuse the reply while
+rerunning its validation instead of charging for the same model request again.
+Never turn a rejected scientific verdict into approval. An omitted `audit_`
+namespace in an analysis locator may resolve only to that exact existing key;
+record the correction separately and retain the model's original response.
+Reporting attachments registered under `stage-14/publication-*` can add clearly
+labeled post-execution summaries without changing the selected experiment. Their
+source-result hash must match; derived measurements have distinct JSON identities
+and are packaged with their generating script and reporting notes. A registered
+`revision-base.md` lets a targeted revision continue a completed manuscript.
+Do not classify protocol fields, counts, booleans or source-code assertions as
+numeric measurements. Bind them to exact source files/JSON pointers and validate
+both bytes and values at publication. Genuine unsupported claims remain failures.
+Body/section counts and citation recency are computed after revision; recency is
+descriptive metadata and does not justify adding unrelated literature.
+Quality loops revise the exact hash-checked manuscript supplied to the last
+quality attempt, not the initial draft. Editorial length targets and optional
+legend changes remain recommendations; audit actual current manuscript assertions.
+The application quality stage uses one combined model review for the scientific
+score, prior corrections, citations and measured claims. Do not precede that review
+with another full-manuscript scoring call. A failed substantive audit still rejects.
+Knowledge archiving summarizes the final manuscript, analysis and decision already
+present in its prompt; do not inject the entire experimental payload again.
+After a substantive passed full review, exact local reporting edits may use a
+focused correction review. Require the original review/context hashes, unchanged
+data/source files, and an inverse-edit manuscript hash match. Recheck every prior
+unsupported assertion and changed counting metadata with the real model. Preserve
+the original scientific score with its source, and package both review records;
+never reuse this route for changed science or unlisted manuscript edits.
+Derived fit diagnostic counts and supplied source metadata bind to the saved,
+decoded review context, never nonexistent pointers in the immutable raw results.
 
 Literal citation checks may normalize documented Unicode/whitespace extraction
 differences but must preserve mathematical/comparison operators and punctuation
@@ -183,3 +386,11 @@ dependency versions; compare scientific numerical values and structures with
 declared tolerances. Timestamp exclusions need exact locators and reasons. Merely
 finding a packaged result file or matching a previously archived hash does not
 prove the exported program reproduced it.
+
+Runtime repair must use actual failures. Parse explicit condition labels even when
+printed after the metric value (including a trailing compact `stratum` JSON tag).
+Dropping a label must not manufacture conflicting repeated measurements. Keep real
+same-identity conflicts rejected. Generic display/deprecation warnings, identical
+finite outcomes and an absolute finite loss threshold are not runtime failures;
+scientific analysis assesses their meaning. Preserve numeric NaN/Inf and real
+runtime exceptions as actionable failures.

@@ -63,6 +63,39 @@ def _materialize(context: dict) -> None:
             )
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+    if recovery := context.get("code_recovery"):
+        _materialize_code_recovery(context, recovery, workspace, seen)
+    if recovery := context.get("refinement_recovery"):
+        _materialize_refinement_recovery(context, recovery, workspace, seen)
+    if recovery := context.get("analysis_recovery"):
+        for item in recovery["files"]:
+            relative = Path(item["relative_path"])
+            if relative.as_posix() != "analysis.md" and not (
+                relative.parent == Path("perspectives") and relative.suffix == ".md"
+            ) and relative.as_posix() not in {
+                "charts/recovered-executed_figure_review_input.json",
+                "charts/recovered-executed_figure_review_response.json",
+            }:
+                raise CoreStageError(
+                    "Invalid analysis checkpoint", code="invalid_analysis_recovery"
+                )
+            source = Path(item["path"])
+            target = workspace / "stage-14" / relative
+            if (source.is_symlink() or any(p.is_symlink() for p in source.parents)
+                    or target in seen):
+                raise CoreStageError(
+                    "Invalid analysis checkpoint", code="invalid_analysis_recovery"
+                )
+            data = source.read_bytes()
+            if hashlib.sha256(data).hexdigest() != item["sha256"]:
+                raise CoreStageError("Analysis changed", code="analysis_recovery_hash_mismatch")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            seen.add(target)
+        (workspace / "stage-14/analysis-recovery.json").write_text(json.dumps({
+            "source_execution_id": recovery["source_execution_id"],
+            "files": recovery["files"], "figure_review_reused": False,
+        }))
     # Uploaded data is materialized separately, never made available by broad mounts.
     if context.get("dataset_path"):
         source = Path(context["dataset_path"])
@@ -78,6 +111,125 @@ def _materialize(context: dict) -> None:
             "CSV data is supplied in experiment project as inputs/dataset.csv. "
             f"Target column: {context.get('target_column', '')}. Use this exact local file."
         )
+
+
+def _materialize_refinement_recovery(context, recovery, workspace, seen):
+    option = context.get("options", {}).get("refinement_resume", {})
+    source = Path(recovery["path"])
+    expected_option = {
+        "response_file": "stage-13/recovered-response.jsonl",
+        "source_execution_id": recovery.get("source_execution_id"),
+        "sha256": recovery.get("sha256"),
+    }
+    if recovery.get("expected_source_sha256"):
+        expected_option["expected_source_sha256"] = recovery["expected_source_sha256"]
+    if (
+        context.get("stage") != "iterative_refine"
+        or option != expected_option
+        or source.is_symlink() or any(parent.is_symlink() for parent in source.parents)
+        or not source.is_file()
+    ):
+        raise CoreStageError(
+            "Invalid refinement recovery manifest", code="invalid_refinement_recovery"
+        )
+    data = source.read_bytes()
+    if hashlib.sha256(data).hexdigest() != recovery["sha256"]:
+        raise CoreStageError(
+            "Saved refinement response changed", code="refinement_recovery_hash_mismatch"
+        )
+    if prior := recovery.get("prior_response"):
+        inherited = Path(prior["path"])
+        if (inherited != source.parent / "recovered-response.jsonl"
+                or inherited.is_symlink() or not inherited.is_file()
+                or hashlib.sha256(inherited.read_bytes()).hexdigest() != prior["sha256"]):
+            raise CoreStageError("Prior refinement source changed",
+                                 code="refinement_recovery_hash_mismatch")
+        data = inherited.read_bytes().rstrip() + b"\n" + data
+        option["sha256"] = hashlib.sha256(data).hexdigest()
+    if files := recovery.get("files"):
+        blocks = []
+        names = set()
+        previous_stage = source.parent.resolve()
+        for item in files:
+            path, name = Path(item["path"]), item["relative_path"]
+            relative = Path(name)
+            if (name in names or relative.is_absolute() or ".." in relative.parts
+                    or relative.suffix != ".py" or path.is_symlink()
+                    or any(parent.is_symlink() for parent in path.parents)
+                    or not path.resolve().is_relative_to(previous_stage)
+                    or not path.is_file()
+                    or hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]):
+                raise CoreStageError("Saved refinement draft changed",
+                                     code="refinement_recovery_hash_mismatch")
+            names.add(name)
+            blocks.append(f"```filename:{name}\n{path.read_text(encoding='utf-8')}\n```")
+        if "main.py" not in names:
+            raise CoreStageError(
+                "Refinement draft requires main.py", code="invalid_refinement_recovery"
+            )
+        data = (json.dumps({"operation": "model", "result": {
+            "content": "\n\n".join(blocks), "finish_reason": "stop",
+        }}, ensure_ascii=False) + "\n").encode("utf-8")
+        option["sha256"] = hashlib.sha256(data).hexdigest()
+    target = workspace / option["response_file"]
+    if target in seen:
+        raise CoreStageError(
+            "Duplicate refinement recovery input", code="invalid_refinement_recovery"
+        )
+    seen.add(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+
+
+def _materialize_code_recovery(context: dict, recovery: dict, workspace: Path, seen: set) -> None:
+    """Copy a source-only checkpoint; the worker must execute and review it again."""
+    files = recovery.get("files", [])
+    option = context.get("options", {}).get("code_generation_resume", {})
+    expected = {item["relative_path"]: item["sha256"] for item in files}
+    if (
+        context.get("stage") != "code_generation"
+        or not files
+        or len(expected) != len(files)
+        or "main.py" not in expected
+        or option != {
+            "project_dir": "stage-10/recovered-code",
+            "source_execution_id": recovery.get("source_execution_id"),
+            "input_sha256": expected,
+        }
+    ):
+        raise CoreStageError("Invalid code recovery manifest", code="invalid_code_recovery")
+    project = workspace / "stage-10" / "recovered-code"
+    for item in files:
+        relative = Path(item["relative_path"])
+        source = Path(item["path"])
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or relative.suffix != ".py"
+            or source.is_symlink()
+            or any(parent.is_symlink() for parent in source.parents)
+            or not source.is_file()
+        ):
+            raise CoreStageError("Invalid recovery source path", code="invalid_code_recovery")
+        target = project / relative
+        if target in seen:
+            raise CoreStageError("Duplicate recovery source path", code="invalid_code_recovery")
+        seen.add(target)
+        data = source.read_bytes()
+        if hashlib.sha256(data).hexdigest() != item["sha256"]:
+            raise CoreStageError(
+                "Saved code changed after selection", code="code_recovery_hash_mismatch"
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    (workspace / "stage-10" / "code-recovery.json").write_text(
+        json.dumps(
+            {**option, "requires_fresh_execution_and_review": True},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
 
 class _AsyncPipeChannel:
@@ -202,8 +354,12 @@ class AutoResearchClawAdapter:
                 os.close(child_write)
                 child_read = child_write = -1
                 await _send(parent, {"type": "context", "context": context})
-                deadline = asyncio.get_running_loop().time() + max(
-                    60, int(context.get("options", {}).get("stage_timeout_seconds", 7200))
+                stage_timeout = context.get("options", {}).get("stage_timeout_seconds")
+                # Model and execution requests own their task-configured deadlines.
+                # A separate implicit stage deadline would cut those requests short.
+                deadline = (
+                    asyncio.get_running_loop().time() + max(60, int(stage_timeout))
+                    if stage_timeout is not None else None
                 )
 
                 async def monitored(awaitable):
@@ -212,7 +368,7 @@ class AutoResearchClawAdapter:
                     while not active.done():
                         if cancelled():
                             raise asyncio.CancelledError("Research stage cancelled")
-                        if asyncio.get_running_loop().time() >= deadline:
+                        if deadline is not None and asyncio.get_running_loop().time() >= deadline:
                             raise CoreStageError(
                                 "Stage execution exceeded deadline", code="core_stage_timeout"
                             )

@@ -348,10 +348,10 @@ def test_cloning_copies_current_settings_into_fresh_version(store, monkeypatch, 
             mode="manual",
             review_stages=["paper_draft"],
             budgets={
-                "max_calls": 24,
-                "max_tokens": 30000,
-                "cpu_seconds": 180,
-                "model_timeout_seconds": 1200,
+                "max_calls": 1_024_000,
+                "max_tokens": 8_000_000_000,
+                "cpu_seconds": 28_800_000,
+                "model_timeout_seconds": 1_800_000,
             },
         ),
         "fixture",
@@ -367,7 +367,7 @@ def test_cloning_copies_current_settings_into_fresh_version(store, monkeypatch, 
     assert clone.parent_run_id == run.id
     assert clone.settings_version == 0
     assert clone.budgets == run.budgets
-    assert clone.budgets.model_timeout_seconds == 1200
+    assert clone.budgets.model_timeout_seconds == 1_800_000
     assert clone.review_stages == ([] if version == LEGACY_WORKFLOW_VERSION else ["paper_draft"])
 
 
@@ -391,8 +391,8 @@ def test_creation_and_settings_require_strict_integer_limits(bad):
         {"budgets": None},
         {"budgets": {}},
         {"budgets": {"cpu_seconds": 29}},
-        {"budgets": {"max_calls": 1025}},
-        {"budgets": {"max_tokens": 10000001}},
+        {"budgets": {"max_calls": 3}},
+        {"budgets": {"max_tokens": 999}},
     ],
 )
 def test_settings_reject_empty_null_unknown_or_out_of_range_changes(change):
@@ -400,8 +400,8 @@ def test_settings_reject_empty_null_unknown_or_out_of_range_changes(change):
         RunSettingsPatch(expected_settings_version=0, **change)
 
 
-@pytest.mark.parametrize("bad", [True, 60.0, 60.5, "900", None, float("inf"), 59, 1801])
-def test_model_timeout_requires_strict_bounded_integer(bad):
+@pytest.mark.parametrize("bad", [True, 60.0, 60.5, "900", None, float("inf"), 59])
+def test_model_timeout_requires_strict_integer_and_minimum(bad):
     with pytest.raises(ValidationError):
         RunCreate(topic="Invalid timeout limit", budgets={"model_timeout_seconds": bad})
     with pytest.raises(ValidationError):

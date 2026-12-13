@@ -11,20 +11,15 @@ from typing import Any
 from researchclaw.adapters import AdapterBundle
 from researchclaw.config import RCConfig
 from researchclaw.experiment.validator import (
-    CodeValidation,
     format_issues_for_llm,
     validate_code,
 )
 from researchclaw.llm.client import LLMClient
 from researchclaw.experiment.repair import validated_replacements
-from researchclaw.pipeline._domain import _detect_domain
 from researchclaw.pipeline._helpers import (
     StageResult,
     _chat_with_prompt,
-    _ensure_sandbox_deps,
-    _extract_code_block,
     _extract_multi_file_blocks,
-    _extract_yaml_block,
     _get_evolution_overlay,
     _load_hardware_profile,
     _read_prior_artifact,
@@ -32,6 +27,10 @@ from researchclaw.pipeline._helpers import (
     _utcnow_iso,
 )
 from researchclaw.pipeline.stages import Stage, StageStatus
+from researchclaw.pipeline.stage_impls._code_evidence import (
+    alignment_prompt, code_hashes, context, execution_evidence, resumed_code,
+)
+from researchclaw.ports import PortError
 from researchclaw.prompts import PromptManager
 
 logger = logging.getLogger(__name__)
@@ -332,12 +331,56 @@ def _execute_code_generation(
     _code_agent_active = False
     _beast_mode_used = False
     _code_max_tokens = 8192
+    _agent = None
+    recovered_files, recovery = resumed_code(run_dir)
 
     # ── Beast Mode: OpenCode external agent (optional) ─────────────────
     _oc_cfg = config.experiment.opencode
     pass  # Excluded optional upstream integration.
 
-    if not _beast_mode_used and config.experiment.code_agent.enabled and llm is not None:
+    if recovered_files:
+        from researchclaw.pipeline.code_agent import CodeAgent as _CodeAgent
+        from researchclaw.experiment.factory import create_sandbox
+
+        # Preserve this unverified source candidate before either check can fail.
+        # A later resume selects registered experiment sources from the latest
+        # failed attempt; saving only after execution would discard that path.
+        candidate_dir = stage_dir / "experiment"
+        for fname, code in recovered_files.items():
+            destination = (candidate_dir / fname).resolve()
+            if not destination.is_relative_to(candidate_dir.resolve()):
+                raise ValueError("Recovered source path escapes the experiment directory")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(code, encoding="utf-8")
+        (stage_dir / "code_recovery.json").write_text(
+            json.dumps({
+                "source_execution_id": recovery["source_execution_id"],
+                "source_input_sha256": recovery["input_sha256"],
+                "candidate_input_sha256": code_hashes(recovered_files),
+                "prior_results_reused": False,
+                "requires_fresh_execution_and_review": True,
+            }, indent=2), encoding="utf-8",
+        )
+        _agent = _CodeAgent(
+            llm=llm, prompts=_pm, config=config.experiment.code_agent,
+            stage_dir=stage_dir, sandbox_factory=create_sandbox,
+            experiment_config=config.experiment,
+        )
+        files = _agent._hard_validate_and_repair(
+            recovered_files, config.research.topic, exp_plan, metric,
+            pkg_hint + "\n" + compute_budget, "",
+        )
+        files = _agent._exec_fix_loop(files)
+        _code_agent_active = True
+        (stage_dir / "code_recovery.json").write_text(
+            json.dumps({
+                "source_execution_id": recovery["source_execution_id"],
+                "source_input_sha256": recovery["input_sha256"],
+                "candidate_input_sha256": code_hashes(files),
+                "prior_results_reused": False,
+            }, indent=2), encoding="utf-8",
+        )
+    elif not _beast_mode_used and config.experiment.code_agent.enabled and llm is not None:
         # ── F-02: Advanced Code Agent path ────────────────────────────────
         from researchclaw.pipeline.code_agent import CodeAgent as _CodeAgent
 
@@ -499,6 +542,9 @@ def _execute_code_generation(
 
     if not files:
         raise RuntimeError("Code generation returned no executable project; no unrelated fallback study is allowed")
+    # CodeAgent's final execution covers exactly this version. Any later repair
+    # must receive fresh static/execution checks before the alignment decision.
+    _validated_files = dict(files) if _agent is not None else {}
 
     # --- Validate each file + auto-repair loop ---
     all_valid = True
@@ -897,221 +943,20 @@ def _execute_code_generation(
         except Exception as exc:
             logger.debug("Code review failed: %s", exc)
 
-    # --- FIX-3: Topic-experiment alignment check ---
-    # BUG-171: Previous 8000-char truncation caused false-positive misalignment
-    # for multi-file experiments (30-90K chars). LLM saw "[truncated]" and
-    # concluded code was incomplete. Fix: build a structured summary that
-    # includes file inventory + full main.py + per-file function/class headers.
-    alignment_ok = True
-    alignment_note = ""
-    if llm is not None:
-        # Build structured code summary for alignment check
-        _file_inventory = []
-        for _fn, _cd in files.items():
-            _lines = _cd.count("\n") + 1
-            _file_inventory.append(f"  {_fn}: {_lines} lines, {len(_cd)} chars")
-        _inventory_block = "FILES GENERATED:\n" + "\n".join(_file_inventory)
-
-        # BUG-179: Beast Mode may use a different entry point (e.g.
-        # run_experiment.py).  Detect the actual entry point by scanning
-        # for ``if __name__ == "__main__"`` in all files, preferring main.py.
-        _entry_file = "main.py"
-        if "main.py" not in files or not files.get("main.py", "").strip():
-            for _fn, _cd in files.items():
-                if 'if __name__' in _cd and '__main__' in _cd:
-                    _entry_file = _fn
-                    break
-        elif files.get("main.py", ""):
-            # main.py exists but may be a stub — if another file has the
-            # real orchestration (more lines + __main__ guard), prefer it
-            _main_lines = files["main.py"].count("\n")
-            for _fn, _cd in files.items():
-                if _fn == "main.py":
-                    continue
-                if ('if __name__' in _cd and '__main__' in _cd
-                        and _cd.count("\n") > _main_lines * 1.5):
-                    _entry_file = _fn
-                    break
-
-        _main_code = files.get(_entry_file, files.get("main.py", ""))
-        _main_block = f"# --- {_entry_file} (FULL — entry point) ---\n{_main_code}"
-        # Cap main.py at 12000 chars to stay within token budget
-        if len(_main_block) > 12000:
-            _main_block = _main_block[:12000] + "\n... [main.py truncated at 12000 chars]"
-
-        # For other files, include imports + function/class signatures
-        _other_summaries = []
-        for _fn, _cd in files.items():
-            if _fn == _entry_file:
-                continue
-            _sig_lines = []
-            for _line in _cd.split("\n"):
-                _stripped = _line.strip()
-                if (_stripped.startswith("def ") or _stripped.startswith("class ")
-                        or _stripped.startswith("async def ")
-                        # BUG-209: Include import lines — they reveal which
-                        # techniques/libraries are used (e.g. CosineAnnealingLR)
-                        or _stripped.startswith("import ")
-                        or _stripped.startswith("from ")):
-                    _sig_lines.append(_line)
-            if _sig_lines:
-                _other_summaries.append(
-                    f"# --- {_fn} (imports + signatures) ---\n"
-                    + "\n".join(_sig_lines)
-                )
-            else:
-                # Small file — include first 800 chars
-                _preview = _cd[:800]
-                if len(_cd) > 800:
-                    _preview += f"\n... [{len(_cd) - 800} more chars]"
-                _other_summaries.append(f"# --- {_fn} (preview) ---\n{_preview}")
-        _other_block = "\n\n".join(_other_summaries)
-        # Cap other summaries
-        if len(_other_block) > 6000:
-            _other_block = _other_block[:6000] + "\n... [other files truncated]"
-
-        all_code_for_check = (
-            f"{_inventory_block}\n\n{_main_block}\n\n{_other_block}"
-        )
-        align_prompt = (
-            f"Research topic: {config.research.topic}\n\n"
-            f"Experiment code:\n```python\n{all_code_for_check}\n```\n\n"
-            "TASK: Evaluate whether this experiment code actually tests the "
-            "stated research topic. Answer with JSON:\n"
-            '{"aligned": true/false, "reason": "...", "suggestions": "..."}\n\n'
-            "IMPORTANT: The code spans MULTIPLE files. The file inventory above "
-            "shows ALL generated files. Only main.py is shown in full; other "
-            "files show function/class signatures. Do NOT mark as misaligned "
-            "just because helper files are summarized — they contain full "
-            "implementations.\n\n"
-            "Check specifically:\n"
-            "- Does main.py orchestrate an experiment matching the topic?\n"
-            "- Do the helper file signatures indicate relevant models/methods?\n"
-            "- If the topic mentions a specific technique, is there evidence of "
-            "its implementation (function names, class names, imports)?\n"
-            "- Are the experimental conditions meaningfully different from each other?\n"
-        )
-        try:
-            align_resp = llm.chat(
-                [{"role": "user", "content": align_prompt}],
-                system="You are a scientific code reviewer checking topic-experiment alignment.",
-                max_tokens=1024,
-            )
-            align_data = _safe_json_loads(align_resp.content, {})
-            if isinstance(align_data, dict) and not align_data.get("aligned", True):
-                alignment_ok = False
-                alignment_note = align_data.get("reason", "Misaligned")
-                suggestions = align_data.get("suggestions", "")
-                logger.warning(
-                    "Stage 10: Topic-experiment MISALIGNMENT detected: %s",
-                    alignment_note,
-                )
-                # BUG-R6-01: Allow up to 2 regeneration attempts with re-check.
-                _max_regen = 2
-                for _regen_attempt in range(1, _max_regen + 1):
-                    logger.info(
-                        "Stage 10: Alignment regen attempt %d/%d",
-                        _regen_attempt, _max_regen,
-                    )
-                    regen_prompt = (
-                        f"The experiment code you previously generated does NOT align "
-                        f"with the research topic.\n\n"
-                        f"TOPIC: {config.research.topic}\n"
-                        f"MISALIGNMENT: {alignment_note}\n"
-                        f"SUGGESTIONS: {suggestions}\n\n"
-                        f"REGENERATE the experiment code to DIRECTLY test the stated "
-                        f"topic. The code MUST implement the core technique described "
-                        f"in the topic, not a generic proxy.\n\n"
-                        f"CRITICAL CONSTRAINTS:\n"
-                        f"- You MUST implement the EXACT algorithm/method from the topic.\n"
-                        f"- Do NOT substitute a deep-learning proxy (ResNet, BERT, etc.) "
-                        f"when the topic describes a tabular, bandit, or game-theoretic method.\n"
-                        f"- Use ONLY lightweight CPU-friendly libraries (numpy, scipy, "
-                        f"sklearn) unless the topic EXPLICITLY requires deep learning.\n"
-                        f"- The experiment must be self-contained and runnable without GPU.\n\n"
-                        f"{pkg_hint}\n{compute_budget}\n"
-                        f"PLAN:\n{exp_plan}\n\n"
-                        f"Return multiple files using ```filename:xxx.py format."
-                    )
-                    regen_resp = _chat_with_prompt(
-                        llm,
-                        system=_pm.system("code_generation"),
-                        user=regen_prompt,
-                        max_tokens=_code_max_tokens,
-                    )
-                    regen_files = validated_replacements(regen_resp.content, files)
-                    if not regen_files or "main.py" not in regen_files:
-                        logger.warning(
-                            "Stage 10: Regen attempt %d produced no main.py",
-                            _regen_attempt,
-                        )
-                        continue
-                    files = {**files, **regen_files}
-                    for fname, code in files.items():
-                        (exp_dir / fname).write_text(code, encoding="utf-8")
-                    # Re-check alignment on regenerated code (BUG-171 fix)
-                    _rc_inv = []
-                    for _fn, _cd in files.items():
-                        _rc_inv.append(f"  {_fn}: {_cd.count(chr(10))+1} lines")
-                    _rc_main = files.get("main.py", "")
-                    if len(_rc_main) > 12000:
-                        _rc_main = _rc_main[:12000] + "\n... [truncated]"
-                    _rc_sigs = []
-                    for _fn, _cd in files.items():
-                        if _fn == "main.py":
-                            continue
-                        # BUG-209: Include imports alongside signatures
-                        _slines = [l for l in _cd.split("\n")
-                                   if l.strip().startswith((
-                                       "def ", "class ", "async def ",
-                                       "import ", "from ",
-                                   ))]
-                        if _slines:
-                            _rc_sigs.append(f"# {_fn} imports+signatures:\n" + "\n".join(_slines))
-                    recheck_code = (
-                        "FILES:\n" + "\n".join(_rc_inv) + "\n\n"
-                        f"# main.py (FULL):\n{_rc_main}\n\n"
-                        + "\n".join(_rc_sigs)
-                    )
-                    recheck_resp = llm.chat(
-                        [{"role": "user", "content": (
-                            f"Research topic: {config.research.topic}\n\n"
-                            f"Experiment code:\n```python\n{recheck_code}\n```\n\n"
-                            "TASK: Evaluate whether this experiment code actually tests "
-                            "the stated research topic. Only main.py is shown in full; "
-                            "other files show signatures only. Answer with JSON:\n"
-                            '{"aligned": true/false, "reason": "...", "suggestions": "..."}\n'
-                        )}],
-                        system="You are a scientific code reviewer checking topic-experiment alignment.",
-                        max_tokens=1024,
-                    )
-                    recheck_data = _safe_json_loads(recheck_resp.content, {})
-                    if isinstance(recheck_data, dict) and recheck_data.get("aligned", False):
-                        alignment_ok = True
-                        alignment_note = f"Regenerated after alignment check (attempt {_regen_attempt})"
-                        logger.info(
-                            "Stage 10: Code aligned after regen attempt %d",
-                            _regen_attempt,
-                        )
-                        break
-                    else:
-                        alignment_note = recheck_data.get("reason", alignment_note)
-                        suggestions = recheck_data.get("suggestions", suggestions)
-                        logger.warning(
-                            "Stage 10: Regen attempt %d still misaligned: %s",
-                            _regen_attempt, alignment_note,
-                        )
-        except Exception as exc:
-            logger.debug("Alignment check failed: %s", exc)
-
     # --- FIX-7: Ablation distinctness check ---
     main_code = files.get("main.py", "")
     if llm is not None and main_code and "condition" in main_code.lower():
         try:
+            ablation_code = "\n\n".join(
+                f"```filename:{name}\n{code}\n```" for name, code in files.items()
+            )
             ablation_prompt = (
-                f"Examine this experiment code:\n```python\n{main_code[:6000]}\n```\n\n"
-                "Check if any experimental conditions (methods/ablations) have "
-                "IDENTICAL configurations (same hyperparameters, same code paths). "
+                f"APPROVED EXPERIMENT PLAN:\n{exp_plan}\n\n"
+                f"CURRENT COMPLETE CODE:\n{ablation_code}\n\n"
+                "Check whether conditions required to differ by the approved protocol "
+                "incorrectly use IDENTICAL configurations. Shared data, seed identities, "
+                "baseline implementations and legitimate control conditions are not defects. "
+                "Only report a concrete violation of the plan, with current code locations. "
                 "Answer JSON: "
                 '{"has_duplicates": true/false, "details": "which conditions are identical"}'
             )
@@ -1137,16 +982,14 @@ def _execute_code_generation(
                 abl_repair_prompt = (
                     f"ABLATION REPAIR REQUIRED — duplicate conditions detected:\n"
                     f"{dup_details}\n\n"
-                    f"Rewrite the ablation/variant conditions so each one is "
-                    f"GENUINELY DIFFERENT. Concrete strategies:\n"
-                    f"- 'no_<component>': REMOVE the component entirely "
-                    f"(e.g., replace attention with mean pooling, remove a loss term)\n"
-                    f"- 'reduced_capacity': HALVE hidden dimensions or layers\n"
-                    f"- Different conditions MUST produce different outputs on the "
-                    f"same input. Add a startup assertion that runs one forward pass "
-                    f"per condition on identical input and prints:\n"
-                    f"  ABLATION_CHECK: <cond1> vs <cond2> outputs_differ=True\n\n"
-                    f"Return ALL files using ```filename:xxx.py format.\n\n"
+                    f"Correct only the concrete protocol violation. Preserve every "
+                    f"required comparison, parameter grid, seed and legitimate shared control.\n"
+                    f"APPROVED EXPERIMENT PLAN:\n{exp_plan}\n\n"
+                    f"Prefer minimal exact edits for large files. Return JSON "
+                    '{"edits":[{"filename":"analysis.py","old":"exact unique current '
+                    'substring including whitespace","new":"replacement substring"}]}. '
+                    "Edits apply in order. Alternatively return COMPLETE changed files "
+                    "using ```filename:xxx.py format.\n\n"
                     f"Current code:\n{all_code_ctx}\n"
                 )
                 try:
@@ -1169,6 +1012,103 @@ def _execute_code_generation(
                     logger.debug("Ablation repair failed: %s", exc)
         except Exception as exc:
             logger.debug("Ablation validation skipped: %s", exc)
+
+    # Scientific review receives the approved plan, complete source and only
+    # hash-verified current execution evidence. Historical diagnostics are not
+    # assertions about the program being reviewed now.
+    alignment_ok = llm is None
+    alignment_note = ""
+    for alignment_attempt in range(3):
+        if files != _validated_files and config.experiment.mode in ("docker", "sandbox"):
+            if _agent is None:
+                from researchclaw.pipeline.code_agent import CodeAgent as _CodeAgent
+                from researchclaw.experiment.factory import create_sandbox
+
+                _agent = _CodeAgent(
+                    llm=llm, prompts=_pm, config=config.experiment.code_agent,
+                    stage_dir=stage_dir, sandbox_factory=create_sandbox,
+                    experiment_config=config.experiment,
+                )
+            files = _agent._hard_validate_and_repair(
+                files, config.research.topic, exp_plan, metric,
+                pkg_hint + "\n" + compute_budget, "",
+            )
+            files = _agent._exec_fix_loop(files)
+            for fname, code in files.items():
+                destination = exp_dir / fname
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(code, encoding="utf-8")
+            _validated_files = dict(files)
+        current_evidence = execution_evidence(stage_dir, files)
+        (stage_dir / "current-code-execution.json").write_text(
+            json.dumps(current_evidence, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        if (
+            context().get("stage") == "code_generation"
+            and config.experiment.mode == "docker"
+            and current_evidence["status"] != "verified"
+        ):
+            raise PortError({
+                "code": "current_code_execution_unverified",
+                "message": (
+                    "当前代码缺少与源码及输出文件一致的成功隔离执行凭证。"
+                    "已保存代码，请恢复任务重新验证；模型审核不能替代执行验证。"
+                ),
+                "recoverable": True,
+            })
+        if llm is None:
+            break
+        align_resp = llm.chat(
+            [{"role": "user", "content": alignment_prompt(
+                config.research.topic, exp_plan, files, current_evidence,
+            )}],
+            system=("You review scientific topic/plan alignment against current complete code. "
+                    "Treat historical diagnostics as history; current execution receipts "
+                    "establish runtime facts, never scientific approval."),
+            max_tokens=2048,
+        )
+        align_data = _safe_json_loads(align_resp.content, {})
+        if not isinstance(align_data, dict) or not isinstance(align_data.get("aligned"), bool):
+            raise RuntimeError("Scientific alignment review returned no valid boolean verdict")
+        (stage_dir / f"alignment-review-{alignment_attempt + 1:03d}.json").write_text(
+            json.dumps({
+                "input_sha256": code_hashes(files),
+                "execution_evidence": current_evidence,
+                "review": align_data,
+            }, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        alignment_ok = align_data["aligned"]
+        alignment_note = str(align_data.get("reason") or "Scientific requirements mismatch")
+        if alignment_ok or alignment_attempt == 2:
+            break
+        logger.warning("Stage 10: Topic-experiment misalignment: %s", alignment_note)
+        regen_resp = _chat_with_prompt(
+            llm,
+            system=_pm.system("code_generation"),
+            user=(
+                "Correct the specific scientific mismatch while preserving the approved "
+                "protocol and all required interfaces. Prefer a minimal exact-edit JSON object "
+                "for large files: {\"edits\":[{\"filename\":\"analysis.py\","
+                "\"old\":\"exact current substring including whitespace\","
+                "\"new\":\"replacement substring\"}]}. Each old substring must occur exactly "
+                "once in its current file; edits apply in order. Return only the JSON object. "
+                "Alternatively return COMPLETE changed files in ```filename:xxx.py format. "
+                "Do not omit functions or substitute abbreviated snippets for whole files.\n\n"
+                + alignment_prompt(config.research.topic, exp_plan, files, current_evidence)
+                + "\n\nREVIEW FINDINGS:\n" + json.dumps(align_data, ensure_ascii=False)
+            ),
+            max_tokens=_code_max_tokens,
+        )
+        replacements = validated_replacements(regen_resp.content, files)
+        if not replacements or all(files.get(name) == code for name, code in replacements.items()):
+            # A prose response is not a repair. Preserve the candidate and the
+            # actual review finding instead of asking the same question again.
+            break
+        files = {**files, **replacements}
+        for fname, code in files.items():
+            destination = exp_dir / fname
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(code, encoding="utf-8")
 
     # --- Write spec ---
     file_list = ", ".join(f"`{f}`" for f in sorted(files.keys()))
@@ -1203,7 +1143,10 @@ Multi-file experiment project with {len(files)} file(s): {file_list}
 """
     (stage_dir / "experiment_spec.md").write_text(spec, encoding="utf-8")
 
-    artifacts = ["experiment/", "experiment_spec.md"]
+    artifacts = ["experiment/", "experiment_spec.md", "current-code-execution.json"]
+    artifacts.extend(path.name for path in sorted(stage_dir.glob("alignment-review-*.json")))
+    if recovery:
+        artifacts.append("code_recovery.json")
     if (stage_dir / "validation_report.md").exists():
         artifacts.append("validation_report.md")
 

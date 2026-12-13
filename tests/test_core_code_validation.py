@@ -208,3 +208,139 @@ def test_real_cross_file_missing_export_stays_critical(tmp_path):
         }
     )
     assert any("'OLS' not defined" in finding for finding in critical)
+
+
+def port_code_agent(tmp_path, monkeypatch, execute, *, options=None):
+    """Use the real facade configuration, code agent and parent sandbox bridge."""
+    from researchclaw.experiment import factory
+    from researchclaw.facade import _config
+    from researchclaw.pipeline.code_agent import CodeAgent
+    from researchclaw.prompts import PromptManager
+
+    context = {
+        "topic": "Compare robust regression on CPU",
+        "workspace": str(tmp_path),
+        "budgets": {"cpu_seconds": 28_800_000},
+        "options": options or {},
+    }
+    config = _config(context)
+    monkeypatch.setattr(
+        factory, "runtime", lambda: SimpleNamespace(context=context, request=execute)
+    )
+    return CodeAgent(
+        llm=object(),
+        prompts=PromptManager(),
+        config=config.experiment.code_agent,
+        stage_dir=tmp_path / "stage-10",
+        sandbox_factory=factory.create_sandbox,
+        experiment_config=config.experiment,
+    )
+
+
+@pytest.mark.parametrize("requested", [None, 47])
+def test_full_program_validation_and_tree_search_use_task_duration(
+    tmp_path, monkeypatch, requested
+):
+    from researchclaw.pipeline.code_agent import SolutionNode
+
+    operations = []
+
+    def execute(operation, payload):
+        operations.append((operation, payload))
+        return {
+            "returncode": 0, "stdout": "estimation_mse: 0.25",
+            "elapsed_seconds": 180 if requested is None else 2,
+        }
+
+    options = {} if requested is None else {"experiment_timeout_seconds": requested}
+    agent = port_code_agent(tmp_path, monkeypatch, execute, options=options)
+    files = {"main.py": ORIGINAL}
+    assert agent._exec_fix_loop(files) == files
+    node = SolutionNode("candidate", files)
+    agent._evaluate_node(node, "estimation_mse")
+    assert node.runs_ok
+    sandbox = agent._get_or_create_sandbox()
+    sandbox.run_project(tmp_path / "stage-10/agent_runs/attempt_001")
+    assert agent._exp_config.figure_agent.render_timeout_sec == (requested or 28_800_000)
+    assert len(operations) == 3
+    assert all(operation == "execute" for operation, _ in operations)
+    assert [p["timeout_seconds"] for _, p in operations] == [requested or 28_800_000] * 3
+
+
+@pytest.mark.parametrize(
+    "outcome, code",
+    [
+        ({"timed_out": True}, "code_validation_timeout"),
+        ({"cancelled": True, "timed_out": True}, "code_validation_cancelled"),
+        ({}, "code_validation_terminated"),
+    ],
+)
+def test_interrupted_validation_preserves_reason_without_model_repair(
+    tmp_path, monkeypatch, outcome, code
+):
+    from researchclaw.ports import PortError
+
+    calls = []
+
+    def execute(operation, payload):
+        calls.append(operation)
+        return {
+            "returncode": -9, "stdout": "Completed seed 12", "stderr": "",
+            "elapsed_seconds": 19.5, "timeout_seconds": 19, **outcome,
+        }
+
+    agent = port_code_agent(tmp_path, monkeypatch, execute)
+    monkeypatch.setattr(
+        agent, "_fix_runtime_error", lambda *args: pytest.fail("Interruption is not a code bug")
+    )
+    with pytest.raises(PortError) as raised:
+        agent._exec_fix_loop({"main.py": ORIGINAL})
+    assert raised.value.error["code"] == code
+    assert "19.5" in str(raised.value) and "Completed seed 12" in str(raised.value)
+    if code == "code_validation_timeout":
+        assert "分配时限为 19 秒" in str(raised.value)
+    assert calls == ["execute"]
+    receipt = tmp_path / "stage-10/agent_sandbox/execution-001.json"
+    assert json.loads(receipt.read_text())["returncode"] == -9
+    assert agent._calls == 0
+
+
+def test_parent_control_failure_is_preserved_without_repair(tmp_path, monkeypatch):
+    from researchclaw.ports import PortError
+
+    error = PortError({"code": "cpu_budget_exhausted", "message": "Task allowance exhausted"})
+
+    def execute(operation, payload):
+        raise error
+
+    agent = port_code_agent(tmp_path, monkeypatch, execute)
+    with pytest.raises(PortError) as raised:
+        agent._exec_fix_loop({"main.py": ORIGINAL})
+    assert raised.value is error
+    assert agent._calls == 0
+
+
+def test_repaired_validation_executes_fresh_bytes_and_exhaustion_keeps_traceback(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    seen = []
+
+    def execute(operation, payload):
+        seen.append((Path(payload["project_dir"]) / "main.py").read_text())
+        return {
+            "returncode": 1, "stdout": "seed 4", "elapsed_seconds": 2,
+            "stderr": "Traceback:\nValueError: actual experiment bug",
+        }
+
+    agent = port_code_agent(tmp_path, monkeypatch, execute)
+    replacements = iter(["# repair 1\n" + ORIGINAL, "# repair 2\n" + ORIGINAL])
+    monkeypatch.setattr(
+        agent, "_fix_runtime_error", lambda *args: {"main.py": next(replacements)}
+    )
+    with pytest.raises(RuntimeError, match="exhausted.*exit status 1") as raised:
+        agent._exec_fix_loop({"main.py": ORIGINAL})
+    assert "ValueError: actual experiment bug" in str(raised.value)
+    assert "seed 4" in str(raised.value)
+    assert seen == [ORIGINAL, "# repair 1\n" + ORIGINAL, "# repair 2\n" + ORIGINAL]

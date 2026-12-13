@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from .citations import CitationRegistry
 from .contracts import PublicationError
@@ -29,7 +29,7 @@ bigl bigr Bigl Bigr biggl biggr Biggl Biggr le leq ge geq ne neq approx sim sime
 propto cong ll gg subset supset subseteq supseteq in notin ni cup cap bigcup bigcap setminus
 emptyset varnothing forall exists nexists neg land lor wedge vee implies iff to mapsto
 rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow uparrow downarrow
-times cdot circ ast star pm mp div otimes oplus perp parallel partial nabla infty ell hbar
+times cdot circ ast star pm mp div otimes oplus perp parallel mid partial nabla infty ell hbar
 Re Im degree angle triangle top bot langle rangle lvert rvert lVert rVert vert Vert
 ldots cdots vdots ddots dots quad qquad space thinspace substack underset overset stackrel
 underbracket overbracket phantom vphantom hphantom smash limits nolimits displaystyle
@@ -65,10 +65,51 @@ _ENVIRONMENTS = {
 }
 
 
+def _safe_link_target(target: str) -> bool:
+    target = unquote(target)
+    if re.search(r"[{}\\\x00-\x20]", target):
+        return False
+    parsed = urlsplit(target)
+    if parsed.scheme in {"http", "https", "mailto"}:
+        return True
+    if parsed.scheme or parsed.netloc or parsed.query:
+        return False
+    parts = parsed.path.split("/")
+    return (
+        len(parts) > 1
+        and parts[0] in {"data", "code", "artifacts", "figures", "paper-source"}
+        and all(part not in {"", ".", ".."} for part in parts)
+    )
+
+
+def _without_code_fences(text: str) -> str:
+    """Keep source listings literal, including backticks inside Python strings."""
+    prose = []
+    fence = ""
+    for line in text.splitlines(keepends=True):
+        if not fence:
+            match = re.match(r"^\s*(`{3,}|~{3,})", line)
+            if match:
+                fence = match[1]
+                prose.append("\n")
+            else:
+                prose.append(line)
+        elif re.fullmatch(r"\s*" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", line):
+            fence = ""
+        elif re.search(r"\\end\s*\{\s*(?:Verbatim|verbatim)\s*\}", line):
+            raise PublicationError(
+                "unsafe_manuscript", "Code cannot close its literal environment."
+            )
+    if fence:
+        raise PublicationError("malformed_code", "The manuscript has an unclosed code fence.")
+    return "".join(prose)
+
+
 def safe_markup(text: str) -> None:
     """Fail closed before any model TeX reaches the trusted compiler template."""
     if "^^" in text or "\x00" in text:
         raise PublicationError("unsafe_manuscript", "TeX character escapes are not supported.")
+    text = _without_code_fences(text)
     for command in re.findall(r"\\([A-Za-z]+)", text):
         if command not in _COMMANDS:
             raise PublicationError("unsafe_manuscript", f"Unsupported TeX command: \\{command}")
@@ -76,10 +117,10 @@ def safe_markup(text: str) -> None:
         if env not in _ENVIRONMENTS:
             raise PublicationError("unsafe_manuscript", f"Unsupported TeX environment: {env}")
     for url in re.findall(r"(?<!!)\[[^\]]*\]\(([^)]+)\)", text):
-        if urlsplit(url).scheme not in {"http", "https", "mailto"} or re.search(r"[{}\\]", url):
+        if not _safe_link_target(url):
             raise PublicationError("unsafe_manuscript", f"Unsupported link target: {url}")
     for target in re.findall(r"\\(?:href|url)\{([^}]+)\}", text):
-        if urlsplit(target).scheme not in {"http", "https", "mailto"} or "\\" in target:
+        if not _safe_link_target(target):
             raise PublicationError("unsafe_manuscript", "Unsafe raw TeX link.")
 
 
@@ -90,7 +131,24 @@ def _convert(text: str, *, inline: bool = False) -> str:
         convert_publication_inline,
     )
 
-    return convert_publication_inline(text) if inline else convert_publication_block(text)
+    converted = convert_publication_inline(text) if inline else convert_publication_block(text)
+    # Fragment markers are TeX parameters inside tabularx's saved body.
+    converted = re.sub(
+        r"\\href\{([^{}]+)\}",
+        lambda m: r"\href{" + re.sub(r"(?<!\\)([#%])", r"\\\1", m[1]) + "}",
+        converted,
+    )
+
+    def wrap_code(match: re.Match) -> str:
+        value = re.sub(r"([A-Za-z0-9]{8})(?=[A-Za-z0-9])", r"\1\\allowbreak{}", match[1])
+        value = value.replace(r"\_", r"\_\allowbreak{}")
+        value = re.sub(r"([/.-])", r"\1\\allowbreak{}", value)
+        return r"\texttt{" + value + "}"
+
+    converted = re.sub(r"\\texttt\{([^{}]*)\}", wrap_code, converted)
+    return converted.replace(
+        r"\begin{verbatim}", r"\begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small]"
+    ).replace(r"\end{verbatim}", r"\end{Verbatim}")
 
 
 def _heading_name(name: str) -> str:
@@ -190,12 +248,16 @@ def _table_cells(row: str) -> list[str]:
     return cells
 
 
-def _table_tex(cells: list[list[str]], caption: str, number: int, *, long: bool) -> str:
+def _table_tex(
+    cells: list[list[str]], caption: str, number: int, *, long: bool, display_number: str = ""
+) -> str:
     """Render parsed cells without passing them through another pipe splitter."""
     ncols = len(cells[0])
     header = " & ".join(_convert(cell, inline=True) for cell in cells[0]) + r" \\"
     rows = [" & ".join(_convert(cell, inline=True) for cell in row) + r" \\" for row in cells[2:]]
     label = f"\\label{{tab:{number}}}"
+    if display_number and display_number != str(number):
+        label += f"\\label{{tab:{display_number}}}"
     caption_tex = "\\caption{" + _convert(caption, inline=True) + "}" + label
     lines = [f"\\setcounter{{table}}{{{number - 1}}}"]
     if long:
@@ -229,6 +291,7 @@ def _table_tex(cells: list[list[str]], caption: str, number: int, *, long: bool)
             [
                 r"\begin{table}[htbp]\centering",
                 caption_tex,
+                r"\small" if ncols >= 6 else r"\normalsize",
                 r"\begin{tabularx}{\linewidth}{" + "".join(alignments) + "}",
                 r"\toprule",
                 header,
@@ -238,17 +301,23 @@ def _table_tex(cells: list[list[str]], caption: str, number: int, *, long: bool)
                 r"\end{tabularx}\end{table}",
             ]
         )
+    prefix = [r"\begingroup"]
+    if ncols >= 6:
+        prefix.append(r"\small\setlength{\tabcolsep}{3pt}")
+    if display_number:
+        prefix.append(r"\renewcommand{\thetable}{" + display_number + "}")
+    lines = [*prefix, *lines, r"\endgroup"]
     return "\n".join(lines)
 
 
 def prose_counts(markdown: str) -> dict:
     text = re.split(
         r"^#{1,6}\s+(?:references|bibliography|appendix|supplement|参考文献|附录|补充)",
-        markdown,
+        _without_code_fences(markdown),
         maxsplit=1,
         flags=re.I | re.M,
     )[0]
-    text = re.sub(r"```.*?```|\$\$.*?\$\$|\\\[.*?\\\]", "", text, flags=re.S)
+    text = re.sub(r"\$\$.*?\$\$|\\\[.*?\\\]", "", text, flags=re.S)
     text = re.sub(r"\\begin\{(table\*?|tabular|longtable)\}.*?\\end\{\1\}", "", text, flags=re.S)
     text = re.sub(r"^\s*(?:\||#|!\[).*$", "", text, flags=re.M)
     text = re.sub(r"\\(?:cite\w*|ref|eqref)\{[^}]+\}|\[@[^\]]+\]", "", text)
@@ -266,9 +335,10 @@ def prose_anchors(markdown: str) -> list[str]:
     PDF text catches a stale but otherwise parseable PDF with the same title.
     """
     text = re.split(
-        r"^#{1,6}\s+(?:references|bibliography|参考文献)", markdown, maxsplit=1, flags=re.I | re.M
+        r"^#{1,6}\s+(?:references|bibliography|参考文献)", _without_code_fences(markdown),
+        maxsplit=1, flags=re.I | re.M
     )[0]
-    text = re.sub(r"```.*?```|\$\$.*?\$\$|\\\[.*?\\\]", "\n", text, flags=re.S)
+    text = re.sub(r"\$\$.*?\$\$|\\\[.*?\\\]", "\n", text, flags=re.S)
     text = re.sub(r"\\begin\{(\w+\*?)\}.*?\\end\{\1\}", "\n", text, flags=re.S)
     text = re.sub(r"\\(?:cite\w*|ref|eqref)\{[^}]+\}|\[@[^\]]+\]", "\n", text)
     text = re.sub(r"\$[^$\n]+\$|\\\([^\n]*?\\\)", "\n", text)
@@ -289,9 +359,28 @@ def render_paper(
     markdown: str, registry: CitationRegistry, figures: list[dict], language: str, output_dir: Path
 ) -> dict:
     safe_markup(markdown)
+    listings = {}
+
+    def protect_listing(match: re.Match) -> str:
+        token = f"\x00LISTING{len(listings)}\x00"
+        listings[token] = match[0]
+        return token
+
+    markdown = re.sub(
+        r"(?ms)^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n.*?^[ \t]*(?P=fence)[ \t]*$",
+        protect_listing, markdown,
+    )
+    # Executed-project artifact links are relative to code/ in the delivered ZIP.
+    markdown = re.sub(
+        r"(?<!!)\[([^\]]+)\]\((artifacts/[^)]+)\)",
+        r"[\1](code/\2)",
+        markdown,
+    )
     markdown = registry.normalize(markdown)
     # Do not expose raw display-math command pairs to the line converter as prose.
     markdown = re.sub(r"\\\[(.*?)\\\]", lambda m: "\n\\[" + m[1] + "\\]\n", markdown, flags=re.S)
+    for token, listing in listings.items():
+        markdown = markdown.replace(token, listing)
     lines = markdown.splitlines()
     title, title_lines = _title(lines)
     figures_by_alias: dict[str, dict] = {}
@@ -300,6 +389,17 @@ def render_paper(
             if alias in figures_by_alias and figures_by_alias[alias] is not figure:
                 raise PublicationError("ambiguous_figure", f"Figure alias is ambiguous: {alias}")
             figures_by_alias[alias] = figure
+    # Authors can explicitly map publisher labels to registered image paths in
+    # a Markdown table. Resolve only those exact mappings, never guessed order.
+    figure_labels: dict[str, set[str]] = {}
+    for line in _without_code_fences(markdown).splitlines():
+        if not line.strip().startswith("|"):
+            continue
+        cells = [cell.strip("`") for cell in _table_cells(line)]
+        labels = [cell for cell in cells if re.fullmatch(r"fig:[\w.:-]+", cell)]
+        targets = {figures_by_alias[cell]["id"] for cell in cells if cell in figures_by_alias}
+        if labels and len(targets) == 1:
+            figure_labels.setdefault(targets.pop(), set()).update(labels)
     used: set[str] = set()
     body: list[str] = []
     abstract: list[str] = []
@@ -323,11 +423,16 @@ def render_paper(
                 "missing_figure_caption", f"Figure {figure['id']} lacks a caption."
             )
         safe_markup(caption)
+        extra_labels = "".join(
+            "\\label{" + label + "}"
+            for label in sorted(figure_labels.get(figure["id"], set()) - {"fig:" + figure["id"]})
+        )
         return (
             "\\begin{figure}[htbp]\n\\centering\n"
             f"\\includegraphics[width=0.9\\linewidth,height=0.65\\textheight,keepaspectratio]"
             f"{{figures/{figure['filename']}}}\n"
-            f"\\caption{{{_convert(caption, inline=True)}}}\\label{{fig:{figure['id']}}}\n"
+            f"\\caption{{{_convert(caption, inline=True)}}}\\label{{fig:{figure['id']}}}"
+            f"{extra_labels}\n"
             "\\end{figure}\n"
         )
 
@@ -338,20 +443,39 @@ def render_paper(
             continue
         line = lines[i]
         if fence := re.match(r"^\s*(`{3,}|~{3,})", line):
-            block.append(line)
+            flush()
+            code = []
             i += 1
             while i < len(lines):
-                block.append(lines[i])
                 end = re.fullmatch(
                     r"\s*" + re.escape(fence[1][0]) + "{" + str(len(fence[1])) + r",}\s*", lines[i]
                 )
-                i += 1
                 if end:
+                    i += 1
                     break
+                code.append(lines[i])
+                i += 1
             else:
                 raise PublicationError(
                     "malformed_code", "The manuscript has an unclosed code fence."
                 )
+            target = abstract if in_abstract else body
+            target.append(
+                r"\begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small]"
+                + "\n" + "\n".join(code) + "\n" + r"\end{Verbatim}"
+            )
+            continue
+        if line.strip().startswith((r"\[", "$$")):
+            delimiter = r"\]" if line.strip().startswith(r"\[") else "$$"
+            block.append(line)
+            i += 1
+            if delimiter not in line.strip()[2:]:
+                while i < len(lines):
+                    block.append(lines[i])
+                    closed = delimiter in lines[i]
+                    i += 1
+                    if closed:
+                        break
             continue
         heading = re.match(r"^(#{1,6})\s+(.+)$", line)
         if heading:
@@ -382,12 +506,16 @@ def render_paper(
             and re.match(r"^\s*\|?\s*:?-+", lines[i + 1])
         ):
             caption = ""
+            display_number = ""
+            while block and not block[-1].strip():
+                block.pop()
             if block:
                 match = re.match(
-                    r"^\s*(?:\*\*)?(?:Table|表)\s*\d+\s*[:：.]\s*(.+?)(?:\*\*)?$", block[-1]
+                    r"^\s*(?:\*\*)?(?:Table|表)\s*(S?\d+[a-z]?)\s*[:：.]"
+                    r"\s*(.+?)(?:\*\*)?$", block[-1]
                 )
                 if match:
-                    caption = match[1]
+                    display_number, caption = match[1], match[2]
                     block.pop()
             flush()
             rows = [line]
@@ -405,7 +533,8 @@ def render_paper(
             caption = caption or (
                 "、".join(cells[0]) if language == "zh" else " and ".join(cells[0])
             )
-            table = _table_tex(cells, caption, table_count, long=len(rows) > 17)
+            table = _table_tex(cells, caption, table_count, long=len(rows) > 17,
+                               display_number=display_number)
             if len(rows) > 17:
                 supplementary.append(table)
                 reference = f"\\ref{{tab:{table_count}}}"
@@ -521,11 +650,12 @@ def _preamble(language: str, title: str, abstract: str) -> str:
 \usepackage{amsmath,amssymb,booktabs,longtable,tabularx,array,graphicx,placeins}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage{caption}
+\usepackage{fvextra}
 \usepackage{xurl}
 \usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
 \setlength{\parindent}{1em}
 \setlength{\parskip}{0.25em}
-\setlength{\emergencystretch}{2em}
+\setlength{\emergencystretch}{4em}
 \captionsetup{font=small,labelfont=bf}
 \pagestyle{plain}
 \makeatletter

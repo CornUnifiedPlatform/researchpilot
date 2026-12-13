@@ -110,6 +110,15 @@ def _to_text(value: str | bytes | None) -> str:
 
 def parse_metrics(stdout: str) -> dict[str, float]:
     metrics: dict[str, float] = {}
+
+    def record(key: str, value: float) -> None:
+        if key in metrics and metrics[key] != value:
+            raise InvalidMeasurement(
+                f"Conflicting repeated measurement {key}; preserve all condition, "
+                "regime, phase and seed labels instead of overwriting a result"
+            )
+        metrics[key] = value
+
     for line in stdout.splitlines():
         stripped = line.strip()
 
@@ -125,9 +134,9 @@ def parse_metrics(stdout: str) -> dict[str, float]:
                 except (TypeError, OverflowError):
                     continue
                 if not (math.isnan(mean_val) or math.isinf(mean_val)):
-                    metrics[f"{cond_name}/{metric_name}"] = mean_val
-                    metrics[f"{cond_name}/{metric_name}_mean"] = mean_val
-                    metrics[f"{cond_name}/{metric_name}_std"] = std_val
+                    record(f"{cond_name}/{metric_name}", mean_val)
+                    record(f"{cond_name}/{metric_name}_mean", mean_val)
+                    record(f"{cond_name}/{metric_name}_std", std_val)
             continue
 
         # R16-1: Try ratio format first: "condition=X [tags] metric: N/M"
@@ -145,7 +154,7 @@ def parse_metrics(stdout: str) -> dict[str, float]:
                     if "=" in tag:
                         tag_parts.append(tag)
                 composite_key = "/".join(tag_parts)
-                metrics[f"{composite_key}/{name}"] = val
+                record(f"{composite_key}/{name}", val)
             continue
 
         # Try condition-prefixed format: "condition=X [tags] metric: value"
@@ -166,7 +175,7 @@ def parse_metrics(stdout: str) -> dict[str, float]:
                     if "=" in tag:
                         tag_parts.append(tag)
                 composite_key = "/".join(tag_parts)
-                metrics[f"{composite_key}/{name}"] = val
+                record(f"{composite_key}/{name}", val)
             continue
 
         # BUG-181: Multi-metric condition line fallback
@@ -177,9 +186,10 @@ def parse_metrics(stdout: str) -> dict[str, float]:
             _cond = _parts[0].split("=", 1)[1] if "=" in _parts[0] else None
             _tags = []
             for _p in _parts[1:]:
-                if "=" not in _p:
-                    break
-                _tags.append(_p)
+                # Identity labels may follow a measured value (e.g. stratum={...}).
+                # Dropping those labels merges different regimes under one seed.
+                if "=" in _p:
+                    _tags.append(_p)
             if _cond:
                 for _mm in _CONDITION_MULTI_METRIC_RE.finditer(stripped):
                     _mname, _mval_str = _mm.groups()
@@ -199,7 +209,7 @@ def parse_metrics(stdout: str) -> dict[str, float]:
                         if math.isnan(_mval) or math.isinf(_mval):
                             continue
                         _composite = "/".join([_cond, *_tags, _mname])
-                        metrics[_composite] = _mval
+                        record(_composite, _mval)
                 continue
 
         # Plain format: "metric: value"
@@ -217,7 +227,7 @@ def parse_metrics(stdout: str) -> dict[str, float]:
         if math.isnan(val) or math.isinf(val):
             logger.warning("Skipping non-finite metric %s=%s", name, value)
             continue
-        metrics[name] = val
+        record(name, val)
     return metrics
 
 
@@ -309,6 +319,8 @@ class SandboxResult:
     elapsed_sec: float
     metrics: dict[str, object]
     timed_out: bool = False
+    cancelled: bool = False
+    timeout_sec: float | None = None
 
 
 class SandboxProtocol(Protocol):

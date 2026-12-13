@@ -13,9 +13,11 @@ execution can require exact-result approval at user-selected stages.
 - `PATCH /api/runs/{id}/settings` accepts `expected_settings_version` plus one or
   more of `mode`, `review_stages`, `budgets`; returns the resulting snapshot.
 - `budgets` patches `max_calls`, `max_tokens`, `cpu_seconds` and
-  `model_timeout_seconds` using strict integer ranges matching creation. The UI
+  `model_timeout_seconds` using strict integers matching creation. The UI
   displays CPU and model-wait minutes; transport uses seconds. The model wait
-  limit is 60..1800 seconds, default 900, and is not cumulative CPU or token usage.
+  limit is at least 60 seconds, default 900, and is not cumulative CPU or token usage.
+  These four settings have minimums but no fixed business maximum; public
+  `budget_limits` metadata exposes only `min`. Do not substitute larger hardcoded caps.
 - SQLite settings changes serialize with stage completion and model reservations.
 
 ## 3. Contracts
@@ -55,6 +57,27 @@ CPU allowance is read before each new isolated operation. Raising the total
 budget does not retroactively extend an existing subprocess timeout. A clone
 copies v2 review stages and budgets, with a fresh settings version; legacy clones
 start with no selected stages.
+
+Default experiment duration comes from the task's remaining CPU allowance.
+Explicit shorter operation deadlines remain valid. The isolated executor's
+wall-clock timeout, container lifetime and kernel CPU limit must all use the
+allocated operation duration, without a second 300/1200-second cap. The adapter
+has no implicit whole-stage deadline: a hidden 7200-second timer would contradict
+a longer model wait. An explicitly supplied stage deadline still applies.
+Cleanup/probe deadlines and network/memory/process isolation remain independent.
+
+Generated-code validation executes the full experiment, so its exec-fix and
+tree-evaluation deadlines must also use the task allocation. A method called
+"validation" is not evidence of a reduced workload: the former 60-second
+exec-fix default killed a valid 30-seed program three times while it was still
+making progress. Trace the actual program invoked before exempting a timeout.
+Execution receipts include the effective allocated `timeout_seconds`, which can
+be lower than requested when the remaining CPU budget is smaller. Preserve the
+timeout/cancellation flags across the core bridge. A timed-out or cancelled
+execution must not be sent to code repair as an ordinary crash or guessed OOM;
+surface the execution cause and duration rather than exhausting model repairs.
+Generated figure rendering and LaTeX compilation follow the same task allowance;
+their former 30/120-second defaults are not separate user-configured limits.
 
 Read the model wait limit from current saved settings at each new role call.
 Propagate its deadline through official SDK transport, streaming first/idle
@@ -100,6 +123,16 @@ intervention during a live worker: fence its old output, let it exit, preserve t
 new revision's pending approval and then permit a valid limit decrease. Assert failed
 writes change neither settings nor event/version state. Exercise actual HTTP DTOs
 and client forms in addition to storage tests.
+
+Exercise values above every historical maximum (including tokens above 32-bit
+range), through creation, settings patch, reload and clone. Assert that usage,
+reservations and approvals are preserved. Test long model waits at the SDK
+boundary, elapsed stage time beyond two hours, and CPU duration at the runtime,
+core experiment port and Docker kernel limit. A form accepting a large number
+alone does not establish that execution honors it.
+Include the facade-to-code-generation-to-parent-execution path, not only the
+formal experiment stage. Reproduce reported failures using the identical saved
+program in isolation; keep diagnostic outputs separate from scientific artifacts.
 
 Verify model deadline propagation at the actual framework/SDK boundary, settings
 refresh between roles, prompt cancellation and no late-output acceptance. A

@@ -862,7 +862,12 @@ _DEFAULT_SUB_PROMPTS: dict[str, dict[str, Any]] = {
     "iterative_repair": {
         "system": "You fix Python validation issues without adding unsafe behavior.",
         "user": (
-            "Fix all validation issues in main.py and return corrected Python code only.\n"
+            "Fix the reported validation/runtime issues in the supplied project. "
+            "Return each changed complete file in a ```filename:main.py (or the actual "
+            "existing filename) code fence. Do not return unnamed Python code. "
+            "For large files you may instead return one JSON object with an edits list; "
+            "each edit has filename, old (a unique exact source substring), and new. "
+            "Preserve existing interfaces, entry points and unmodified files.\n"
             "Preserve all approved seed IDs/counts and conditions. If the approved protocol\n"
             "cannot fit the budget, report a blocker requiring Stage 9 experiment_design\n"
             "revision and user approval in manual mode; do not shrink the protocol.\n\n"

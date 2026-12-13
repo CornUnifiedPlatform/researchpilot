@@ -71,6 +71,7 @@ class VerifiedRegistry:
     primary_metric_std: float | None = None
     metric_direction: str = "maximize"  # "maximize" or "minimize"
     training_config: dict[str, Any] = field(default_factory=dict)
+    structured_condition_summaries: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def add_value(self, value: float, source: str) -> None:
         """Register a verified numeric value with its provenance."""
@@ -153,6 +154,54 @@ class VerifiedRegistry:
             ``"maximize"`` or ``"minimize"`` — used for best-result detection.
         """
         reg = cls(metric_direction=metric_direction)
+        best_run = experiment_summary.get("best_run", {})
+        structured = best_run.get("structured_results")
+        if isinstance(structured, dict) and structured:
+            # Structured results already contain executed scientific summaries,
+            # contrasts and intervals. Do not replace them with pooled stdout,
+            # recompute seed statistics, or generate every cross-factor contrast.
+            from researchclaw.experiment.evidence import expand_projection
+            from researchclaw.pipeline._helpers import _structured_condition_summaries
+
+            selected = expand_projection(structured)
+
+            def register(value: Any, pointer: str) -> None:
+                if isinstance(value, dict):
+                    for key, child in value.items():
+                        escaped = str(key).replace("~", "~0").replace("/", "~1")
+                        register(child, pointer + "/" + escaped)
+                elif isinstance(value, list):
+                    for index, child in enumerate(value):
+                        register(child, pointer + f"/{index}")
+                elif (isinstance(value, (int, float)) and not isinstance(value, bool)
+                      and math.isfinite(value)):
+                    # Presentation rounding remains the verifier's concern.
+                    # Whitelist only actual numbers, not guessed percentage or
+                    # cross-condition transformations of a recorded value.
+                    reg.values[value] = "structured_results" + pointer
+
+            if isinstance(selected, list):
+                register(selected, "")
+                return reg
+            projection_metadata = {
+                "result_artifact", "raw_record_references", "table_encoding",
+                "fit_attempt_diagnostics",
+            }
+            for key, value in selected.items():
+                if key not in projection_metadata:
+                    register(value, "/" + key.replace("~", "~0").replace("/", "~1"))
+            reg.structured_condition_summaries = _structured_condition_summaries(structured)
+            for name, summary in reg.structured_condition_summaries.items():
+                reg.condition_names.add(name)
+                reg.conditions[name] = ConditionResult(
+                    name=name, aggregate_metric=summary["metrics"].get(metric_key)
+                )
+            if isinstance(selected.get("configuration"), dict):
+                reg.training_config = dict(selected["configuration"])
+            # Generic one-metric tables assume comparable conditions and invent
+            # mean/std from seeds. Structured factorial results must use their
+            # recorded per-metric summaries and intervals instead.
+            return reg
 
         # --- 1. Extract condition-level and per-seed metrics ---
         best_run = experiment_summary.get("best_run", {})

@@ -179,7 +179,6 @@ class PublicationService:
                 "source_dir": str(source_dir),
                 "tex_file": "paper.tex",
                 "language": context.get("language", "en"),
-                "timeout_seconds": 120,
             }
         )
         compile_ok = (
@@ -674,6 +673,9 @@ class PublicationService:
         errors = []
         measurements = evidence.get("measurements", [])
         indexed: dict[str, dict] = {}
+        # Results can contain thousands of locators into one large file. Reuse only
+        # within this check so a later validation always sees the current bytes.
+        parsed_sources: dict[Path, object] = {}
         for row in measurements:
             required = ("id", "metric", "value", "unit", "condition", "execution_id")
             if not isinstance(row, dict) or any(key not in row for key in required):
@@ -692,12 +694,21 @@ class PublicationService:
             source = row.get("source", {})
             try:
                 path = contained(root, source["path"])
+                if path not in parsed_sources:
+                    try:
+                        if path.suffix == ".csv":
+                            with path.open(encoding="utf-8", newline="") as stream:
+                                parsed_sources[path] = list(csv.DictReader(stream))
+                        else:
+                            parsed_sources[path] = load_json(path)
+                    except (PublicationError, TypeError, ValueError) as exc:
+                        parsed_sources[path] = exc
+                actual = parsed_sources[path]
+                if isinstance(actual, Exception):
+                    raise actual.with_traceback(None)
                 if path.suffix == ".csv":
-                    with path.open(encoding="utf-8", newline="") as stream:
-                        rows = list(csv.DictReader(stream))
-                    actual = float(rows[source["row"]][source["column"]])
+                    actual = float(actual[source["row"]][source["column"]])
                 else:
-                    actual = load_json(path)
                     pointer = source["pointer"]
                     if not isinstance(pointer, str) or not pointer.startswith("/"):
                         raise ValueError("A JSON pointer is required")
@@ -710,6 +721,28 @@ class PublicationService:
                 errors.append(f"Measurement {row['id']} has an invalid raw locator: {exc}")
         claims = evidence.get("claims", [])
         source_support = evidence.get("source_support", [])
+        source_hashes = {}
+        for record in evidence.get("records", []):
+            if record.get("type") != "artifact_fact":
+                continue
+            try:
+                source = record["source"]
+                path = contained(root, source["path"])
+                if path not in source_hashes:
+                    source_hashes[path] = digest(path)
+                if source_hashes[path] != source["sha256"]:
+                    raise ValueError("Source bytes changed")
+                if "pointer" in source:
+                    if path not in parsed_sources:
+                        parsed_sources[path] = load_json(path)
+                    value = parsed_sources[path]
+                    for part in source["pointer"][1:].split("/"):
+                        part = part.replace("~1", "/").replace("~0", "~")
+                        value = value[int(part)] if isinstance(value, list) else value[part]
+                    if object_digest(value) != record["value_sha256"]:
+                        raise ValueError("Source fact changed")
+            except (PublicationError, OSError, KeyError, TypeError, ValueError, IndexError) as exc:
+                errors.append(f"Artifact fact {record.get('id')} has an invalid source: {exc}")
         record_ids = {record.get("id") for record in evidence.get("records", [])}
         record_ids.update(indexed)
         for claim in claims:
@@ -907,8 +940,16 @@ class PublicationService:
             errors.append("PDF has no readable scholarly page content.")
         if render["title"] and _normalize(render["title"]) not in _normalize(text):
             errors.append("Compiled PDF does not contain the current manuscript title.")
+        # Extracted layout text can insert page numbers and adjacent equation
+        # glyphs into otherwise unchanged prose. Still require every anchor
+        # character in order, allowing only a small bounded insertion.
+        prose_text = re.sub(r"(?m)^[ \t]*\d+[ \t]*$", "", text)
+        normalized_prose = _normalize(prose_text)
+        pages = prose_text.split("\f")
         missing_anchors = [
-            anchor for anchor in render.get("prose_anchors", []) if anchor not in _normalize(text)
+            anchor for anchor in render.get("prose_anchors", [])
+            if not _prose_anchor_present(anchor, normalized_prose)
+            and not _prose_anchor_across_float_pages(anchor, pages)
         ]
         if missing_anchors:
             errors.append(f"Compiled PDF omits {len(missing_anchors)} current prose anchors.")
@@ -1082,6 +1123,41 @@ the source text actually inspected.
 
 def _normalize(text: str) -> str:
     return "".join(char.lower() for char in unicodedata.normalize("NFKC", text) if char.isalnum())
+
+
+def _prose_anchor_present(anchor: str, text: str) -> bool:
+    if anchor in text:
+        return True
+    if len(anchor) <= 8:
+        return False
+    offset = 0
+    while (start := text.find(anchor[:8], offset)) >= 0:
+        matched = 8
+        for char in text[start + 8:start + len(anchor) + 24]:
+            if char == anchor[matched]:
+                matched += 1
+                if matched == len(anchor):
+                    return True
+        offset = start + 1
+    return False
+
+
+def _prose_anchor_across_float_pages(anchor: str, pages: list[str]) -> bool:
+    """A table-only float page may interrupt a paragraph across page boundaries."""
+    normalized = [_normalize(page) for page in pages]
+    for index, page in enumerate(normalized):
+        for split in range(16, len(anchor) - 15):
+            if not page.endswith(anchor[:split]):
+                continue
+            for following in range(index + 1, min(len(pages), index + 4)):
+                if normalized[following].startswith(anchor[split:]):
+                    return True
+                # Only skip pages beginning with a floating object caption.
+                # The prose fragments must meet the actual page boundaries;
+                # every anchor character still has to appear, in order.
+                if not re.match(r"\s*(?:Table|Figure)\s+S?\d", pages[following]):
+                    break
+    return False
 
 
 def _normalize_quotation(text: str) -> str:

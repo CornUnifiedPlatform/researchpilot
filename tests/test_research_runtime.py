@@ -179,6 +179,42 @@ async def test_budget_raise_during_cpu_operation_affects_only_the_next_allocatio
         await service.stop()
 
 
+async def test_execution_default_uses_task_allowance_instead_of_service_timeout(tmp_path):
+    settings = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
+    timeouts = []
+
+    class Isolation:
+        async def run_project(self, payload, *, workspace, cancelled):
+            timeouts.append(payload["timeout_seconds"])
+            return {"elapsed_seconds": 5}
+
+    class Adapter:
+        async def run_stage(self, context, request, cancelled):
+            assert context["budgets"]["cpu_seconds"] == 28_800_000
+            await request("execute", {})
+            await request("execute", {"timeout_seconds": 6000})
+            await request("execute", {})
+            return result(context)
+
+    service = ResearchService(
+        settings,
+        engine=ResearchWorkflowEngine(
+            adapter=Adapter(), role_factory=Role, execution_service=Isolation()
+        ),
+    )
+    await service.start()
+    try:
+        run = service.create_run(RunCreate(
+            topic="Large CPU allocation through runtime", mode="manual",
+            budgets={"cpu_seconds": 28_800_000},
+        ))
+        pending = await until(service, run.id, "waiting_for_user")
+        assert timeouts == [28_800_000, 6000, 28_799_990]
+        assert pending.usage["cpu_seconds"] == 15
+    finally:
+        await service.stop()
+
+
 async def test_revised_worker_releases_old_attempt_before_waiting_budget_reduction(tmp_path):
     settings = Settings(project_root=tmp_path, data_dir=tmp_path / "data")
     started = asyncio.Event()

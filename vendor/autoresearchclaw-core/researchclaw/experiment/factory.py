@@ -10,7 +10,7 @@ from researchclaw.experiment.sandbox import (
     execution_metrics,
     validate_entry_point,
 )
-from researchclaw.ports import runtime
+from researchclaw.ports import PortError, runtime
 
 
 class PortSandbox:
@@ -20,14 +20,14 @@ class PortSandbox:
         self.workdir.mkdir(parents=True, exist_ok=True)
         self._run_counter = 0
 
-    def run(self, code, *, timeout_sec=300):
+    def run(self, code, *, timeout_sec=None):
         source = self.workdir / "_single"
         source.mkdir(exist_ok=True)
         (source / "main.py").write_text(code, encoding="utf-8")
         return self.run_project(source, timeout_sec=timeout_sec)
 
     def run_project(
-        self, project_dir, *, entry_point="main.py", timeout_sec=300, args=None, env_overrides=None
+        self, project_dir, *, entry_point="main.py", timeout_sec=None, args=None, env_overrides=None
     ):
         error = validate_entry_point(entry_point)
         if error:
@@ -67,7 +67,9 @@ class PortSandbox:
         payload = {
             "project_dir": str(target),
             "entry_point": wrapper.name,
-            "timeout_seconds": max(1, int(timeout_sec)),
+            "timeout_seconds": max(1, int(
+                self.config.time_budget_sec if timeout_sec is None else timeout_sec
+            )),
         }
         payload["args"] = [entry_point] + list(args or [])
         if env_overrides:
@@ -77,6 +79,11 @@ class PortSandbox:
         (self.workdir / f"execution-{self._run_counter:03d}.json").write_text(
             json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        if value.get("failure_code") in {"execution_workspace_full", "execution_log_limit"}:
+            raise PortError({
+                "code": value["failure_code"],
+                "message": value["failure_message"],
+            })
         # Optimizer scalar metrics derive from executed stdout. Structured result
         # records remain in the executed project and are never synthesized here.
         returncode = int(value["returncode"])
@@ -93,7 +100,11 @@ class PortSandbox:
             stderr=stderr,
             elapsed_sec=float(value.get("elapsed_seconds", 0)),
             metrics=metrics,
+            # Preserve the legacy interruption flag for scientific selection,
+            # while retaining cancellation separately for precise diagnostics.
             timed_out=bool(value.get("timed_out") or value.get("cancelled")),
+            cancelled=bool(value.get("cancelled")),
+            timeout_sec=float(value.get("timeout_seconds", payload["timeout_seconds"])),
         )
 
 

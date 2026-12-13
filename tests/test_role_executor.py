@@ -195,14 +195,14 @@ async def test_saved_timeout_reaches_framework_and_refreshes_only_at_next_role(
     await asyncio.wait_for(provider.started.wait(), 15)
     executor.store.update_settings(
         executor.snapshot.id,
-        RunSettingsPatch(expected_settings_version=0, budgets={"model_timeout_seconds": 1200}),
+        RunSettingsPatch(expected_settings_version=0, budgets={"model_timeout_seconds": 1_800_000}),
     )
     provider.wait.set()
     assert (await first)["content"] == provider.content
     assert (await executor.chat(request()))["content"] == provider.content
     assert executor.snapshot.budgets.model_timeout_seconds == 600  # intentionally old snapshot
     assert len(specifications) == len(provider.calls) == 2
-    for spec, call, limit in zip(specifications, provider.calls, (600, 1200), strict=True):
+    for spec, call, limit in zip(specifications, provider.calls, (600, 1_800_000), strict=True):
         config = spec.model.model_client_config
         assert limit - 10 < config.timeout <= limit
         assert config.stream_first_chunk_timeout == config.timeout
@@ -214,7 +214,7 @@ async def test_saved_timeout_reaches_framework_and_refreshes_only_at_next_role(
         for event in executor.store.events_after(executor.snapshot.id)
         if event.kind == "model_role_started"
     ]
-    assert starts == [600, 1200]
+    assert starts == [600, 1_800_000]
 
 
 async def test_early_provider_timeout_has_distinct_action_and_preserves_unknown_usage(
@@ -238,6 +238,7 @@ async def test_early_provider_timeout_has_distinct_action_and_preserves_unknown_
     assert "尚未用完本地等待上限" in caught.value.message
     assert "请检查模型服务及网络" in caught.value.message
     assert "提高" not in caught.value.message
+
     assert len(calls) == 1
     timeout = next(
         event
@@ -249,6 +250,33 @@ async def test_early_provider_timeout_has_distinct_action_and_preserves_unknown_
     with executor.store._connection() as connection:
         call = connection.execute("SELECT tokens,reserved_tokens FROM model_calls").fetchone()
     assert call["tokens"] is None and call["reserved_tokens"] > 0
+
+
+async def test_context_capacity_failure_does_not_retry_identical_request_or_fallback(
+    tmp_path, monkeypatch,
+):
+    import httpx
+    from openai import InternalServerError
+    from openai.resources.chat.completions import AsyncCompletions
+
+    executor = make_executor(tmp_path, fallback=("other-model",))
+    calls = []
+
+    async def create(self, **kwargs):
+        calls.append(kwargs)
+        raise InternalServerError(
+            "Your input exceeds the context window of this model.",
+            response=httpx.Response(502, request=httpx.Request("POST", "https://test.invalid")),
+            body=None,
+        )
+
+    monkeypatch.setattr(AsyncCompletions, "create", create)
+    with pytest.raises(ServiceError) as caught:
+        await asyncio.wait_for(executor.chat(request()), 15)
+    assert caught.value.code == "model_context_exceeded"
+    assert "累计预算和等待时间无关" in caught.value.message
+    assert len(calls) == 1
+    assert executor.store.get_snapshot(executor.snapshot.id).usage["calls"] == 1
 
 
 def test_timeout_setting_words_are_not_timeout_failures():
@@ -381,14 +409,14 @@ async def test_model_and_reasoning_reach_actual_sdk_boundary(tmp_path, monkeypat
         tmp_path,
         model=DEFAULT_MODEL,
         reasoning_effort=effort,
-        budgets={"model_timeout_seconds": 1200},
+        budgets={"model_timeout_seconds": 1_800_000},
     )
     result = await executor.chat(request())
     assert result["content"] == "Complete result."
     assert len(calls) == 1
-    assert calls[0]["model"] == "gpt-5.6-terra"
+    assert calls[0]["model"] == "gpt-6-astra"
     assert calls[0]["reasoning_effort"] == effort
-    assert 1190 < calls[0]["timeout"] <= 1200
+    assert 1_799_990 < calls[0]["timeout"] <= 1_800_000
     assert "session" not in calls[0]
 
 
@@ -536,7 +564,7 @@ async def test_failed_request_releases_reservation_and_redacts_diagnostic(tmp_pa
 
 @pytest.mark.parametrize("pause", [False, True])
 async def test_cancellation_stops_actual_framework_provider_work(tmp_path, provider, pause):
-    executor = make_executor(tmp_path, budgets={"model_timeout_seconds": 1800})
+    executor = make_executor(tmp_path, budgets={"model_timeout_seconds": 1_800_000})
     provider.wait = asyncio.Event()
     pending = asyncio.create_task(executor.chat(request()))
     await asyncio.wait_for(provider.started.wait(), 15)

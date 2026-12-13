@@ -10,6 +10,7 @@ from typing import Any
 
 from researchclaw.adapters import AdapterBundle
 from researchclaw.config import RCConfig
+from researchclaw.experiment.evidence import project_model_results
 from researchclaw.llm.client import LLMClient
 from researchclaw.pipeline._domain import _detect_domain, _is_ml_domain
 from researchclaw.pipeline._helpers import (
@@ -48,18 +49,30 @@ def _execute_result_analysis(
     )
     # Selection is authoritative; failed and superseded iterations remain process
     # history and cannot be independently re-selected by analysis or writing.
-    context = json.dumps(exp_data["best_run"], ensure_ascii=False, indent=2)
+    structured = exp_data.get("structured_results")
+    has_structured = isinstance(structured, dict) and bool(structured)
+    model_structured = project_model_results(
+        structured, structured["result_artifact"]
+    ) if has_structured else None
+    # The complete scientific payload appears once in data_context. Keep this
+    # block to execution identity so every debate request avoids duplicating it.
+    selected_context = dict(exp_data["best_run"] or {})
+    selected_context.pop("structured_results", None)
+    if has_structured:
+        for key in ("metrics", "stdout", "stderr"):
+            selected_context.pop(key, None)
+    context = json.dumps(selected_context, ensure_ascii=False, separators=(",", ":"))
     _all_paired = list(exp_data.get("paired_comparisons", []))
 
     # --- R19-3: Build structured condition_summaries from metrics ---
-    _condition_summaries: dict[str, dict[str, Any]] = {}
+    _condition_summaries: dict[str, dict[str, Any]] = dict(exp_data.get("condition_summaries", {}))
     _ms = exp_data.get("metrics_summary", {})
     _best_metrics = {}
     if exp_data.get("best_run") and isinstance(exp_data["best_run"], dict):
         _best_metrics = exp_data["best_run"].get("metrics", {})
 
     # Group metrics by condition prefix (e.g., "ppo/primary_metric" → condition "ppo")
-    for _mk, _mv in _best_metrics.items():
+    for _mk, _mv in ({} if has_structured else _best_metrics).items():
         parts = _mk.split("/")
         if len(parts) >= 2:
             cond = "/".join(parts[:-1])
@@ -74,7 +87,7 @@ def _execute_result_analysis(
     # BUG-09 fix: If no condition summaries were built (metrics don't use
     # condition/metric format), try to extract from metrics_summary or
     # structured_results so FigureAgent has data to work with.
-    if not _condition_summaries and _ms:
+    if not has_structured and not _condition_summaries and _ms:
         # Try to parse condition data from metrics_summary keys
         for _mk, _mv in _ms.items():
             parts = _mk.split("/")
@@ -94,50 +107,18 @@ def _execute_result_analysis(
                         _condition_summaries[cond]["metrics"][metric_name] = _val
                 except (ValueError, TypeError, KeyError):
                     pass
-    if not _condition_summaries:
-        # Last resort: build from structured_results condition keys
-        _sr = exp_data.get("structured_results", {})
-        if isinstance(_sr, dict):
-            for _sk, _sv in _sr.items():
-                if isinstance(_sv, dict) and _sk not in ("metadata", "config"):
-                    _condition_summaries[_sk] = {"metrics": {}}
-                    for _smk, _smv in _sv.items():
-                        try:
-                            _condition_summaries[_sk]["metrics"][_smk] = float(_smv)
-                        except (ValueError, TypeError):
-                            pass
-
-    # P0-D rescue: if all three parse paths above still produced no
-    # conditions (T10/T24 symptom on ARC-Bench), synthesize a single
-    # "default_condition" from top-level numeric metrics so the judge's
-    # cond_count=0 penalty (-0.5 correctness) doesn't fire purely for
-    # schema reasons. This is a last-resort hack — ideal fix is in
-    # stage-10/12 to ensure multi-condition execution. The resulting
-    # summary is explicitly flagged so downstream readers know it's
-    # degraded, not a real multi-condition ablation.
-    if not _condition_summaries and _best_metrics:
-        _default_metrics: dict[str, float] = {}
-        for _mk, _mv in _best_metrics.items():
-            if isinstance(_mv, (int, float)):
-                _default_metrics[_mk.split("/")[-1]] = float(_mv)
-        if _default_metrics:
-            _condition_summaries["default_condition"] = {
-                "metrics": _default_metrics,
-                "_p0d_rescued": True,  # signals this is a degraded synth
-                "_note": "stage-10/12 produced single-run output; "
-                         "default_condition synthesized from top-level metrics "
-                         "to avoid cond_count=0 correctness penalty.",
-            }
-
     # Slash-separated keys alone do not declare seed semantics. Repeated-trial
     # statistics remain the protocol-driven values recorded by executed code.
     # Count totals
     _total_conditions = len(_condition_summaries) if _condition_summaries else None
-    _total_metrics = len(_best_metrics) if _best_metrics else None
+    _total_metrics = (
+        sum(len(summary["metric_summaries"]) for summary in _condition_summaries.values())
+        if has_structured else len(_best_metrics) if _best_metrics else None
+    )
 
     # --- P8: Detect identical conditions (broken ablations) ---
     _ablation_warnings: list[str] = []
-    if _condition_summaries and len(_condition_summaries) >= 2:
+    if not has_structured and _condition_summaries and len(_condition_summaries) >= 2:
         _cond_names = sorted(_condition_summaries.keys())
         for _i in range(len(_cond_names)):
             for _j in range(_i + 1, len(_cond_names)):
@@ -207,7 +188,7 @@ def _execute_result_analysis(
     if _seed_insufficiency_warnings:
         summary_payload["seed_insufficiency_warnings"] = _seed_insufficiency_warnings
     # R13-1: Detect zero-variance across conditions (all conditions identical primary metric)
-    if _condition_summaries and len(_condition_summaries) >= 2:
+    if not has_structured and _condition_summaries and len(_condition_summaries) >= 2:
         _primary_vals = []
         for _cs in _condition_summaries.values():
             if isinstance(_cs, dict):
@@ -253,10 +234,10 @@ def _execute_result_analysis(
 
     # --- Build data-augmented prompt ---
     preamble = _build_context_preamble(
-        config, run_dir, include_goal=True, include_hypotheses=True
+        config, run_dir, include_goal=True, include_hypotheses=False
     )
     data_context = ""
-    if exp_data["metrics_summary"]:
+    if not has_structured and exp_data["metrics_summary"]:
         lines = ["\n## Quantitative Results"]
         for mk, mv in exp_data["metrics_summary"].items():
             if isinstance(mv, dict):
@@ -267,14 +248,21 @@ def _execute_result_analysis(
         data_context = "\n".join(lines)
 
     # Append structured results if available
-    if exp_data.get("structured_results"):
+    if has_structured:
         structured_text = json.dumps(
-            exp_data["structured_results"], indent=2, default=str
+            model_structured, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         )
         data_context += (
-            f"\n\n## Structured Experiment Results (from results.json)\n"
+            f"\n\n## Selected Experiment Summary (full records retained in source artifacts)\n"
             f"```json\n{structured_text}\n```"
         )
+
+    # Protocol and hypotheses are scientific inputs, not optional excerpts.
+    for filename, label in (("exp_plan.yaml", "Approved experimental protocol"),
+                            ("hypotheses.md", "Research hypotheses")):
+        full_text = _read_prior_artifact(run_dir, filename)
+        if full_text:
+            data_context += f"\n\n## {label}\n{full_text}"
 
     # P8: Inject ablation warnings into data context
     if _ablation_warnings:
@@ -282,11 +270,16 @@ def _execute_result_analysis(
         for _aw in _ablation_warnings:
             data_context += f"- {_aw}\n"
         data_context += (
-            "\nYou MUST address these in your analysis. Identical conditions "
-            "mean the ablation design is broken and the comparison is meaningless.\n"
+            "\nAddress these observations in the analysis. Equal outputs or small differences "
+            "may reflect estimator invariance or negative findings; they do not by themselves "
+            "establish a broken experiment. Distinguish demonstrated implementation defects "
+            "from unresolved limitations and avoid unsupported causal claims.\n"
         )
 
-    if llm is not None:
+    if (stage_dir / "analysis-recovery.json").is_file() and (stage_dir / "analysis.md").is_file():
+        analysis = (stage_dir / "analysis.md").read_text(encoding="utf-8")
+        logger.info("Resuming completed analysis; chart publication remains pending")
+    elif llm is not None:
         _pm = prompts or PromptManager()
         # Debate roles come from the active prompt bank so the analysis debate
         # stays in the same vocabulary as the rest of the pipeline.
@@ -300,11 +293,12 @@ def _execute_result_analysis(
             "context": context,
         }
         perspectives = _multi_perspective_generate(
-            llm, _analysis_roles, variables, perspectives_dir
+            llm, _analysis_roles, variables, perspectives_dir, minimum_successes=2
         )
         # --- Synthesize into unified analysis ---
         analysis = _synthesize_perspectives(
-            llm, perspectives, "analysis_synthesize", _pm
+            llm, perspectives, "analysis_synthesize", _pm,
+            evidence_context=preamble + "\n" + context + "\n" + data_context,
         )
     else:
         # Template with real data if available
@@ -341,13 +335,23 @@ Generated: {_utcnow_iso()}
     (stage_dir / "analysis.md").write_text(analysis, encoding="utf-8")
 
     artifacts = ["analysis.md", "experiment_summary.json"]
+    if (stage_dir / "analysis-recovery.json").is_file():
+        artifacts.append("analysis-recovery.json")
     if (stage_dir / "results_table.tex").exists():
         artifacts.append("results_table.tex")
 
     # IMP-6 + FA: Generate charts early (Stage 14) so paper draft can reference them
     # Try FigureAgent first (multi-agent intelligent charts), fall back to visualize.py
     _figure_plan_saved = False
-    if config.experiment.figure_agent.enabled and llm is not None:
+    if has_structured and llm is not None:
+        from researchclaw.experiment.executed_figures import review_executed_figures
+
+        reviewed = review_executed_figures(
+            run_dir, stage_dir, llm, topic=config.research.topic
+        )
+        artifacts.extend(reviewed["artifacts"])
+        _figure_plan_saved = bool(reviewed["manifest"])
+    if not has_structured and config.experiment.figure_agent.enabled and llm is not None:
         try:
             from researchclaw.agents.figure_agent import FigureOrchestrator
             from researchclaw.agents.figure_agent.orchestrator import FigureAgentConfig as _FACfg
@@ -374,7 +378,7 @@ Generated: {_utcnow_iso()}
 
             # BUG-09 fix: pass best_run metrics as fallback data if
             # structured_results is empty, so Planner has some data to chart
-            _fa_exp_results = exp_data.get("structured_results", {})
+            _fa_exp_results = model_structured or {}
             if not _fa_exp_results and _best_metrics:
                 _fa_exp_results = {"best_run_metrics": _best_metrics}
 
@@ -418,7 +422,7 @@ Generated: {_utcnow_iso()}
             logger.warning("Stage 14: FigureAgent failed (%s), falling back to visualize.py", _fa_exc)
 
     # Fallback: legacy visualize.py chart generation
-    if not _figure_plan_saved:
+    if not has_structured and not _figure_plan_saved:
         try:
             from researchclaw.experiment.visualize import (
                 generate_all_charts as _gen_charts_early,
@@ -920,10 +924,11 @@ def _execute_research_decision(
                 _total_abl = max(1, len(_abl_warnings))
                 if _trivial_count / _total_abl > 0.5:
                     _ablation_refine_hint = (
-                        "\n\n## ABLATION QUALITY ASSESSMENT (CRITICAL)\n"
-                        f"STRONG RECOMMENDATION: Choose REFINE.\n"
+                        "\n\n## ABLATION OBSERVATIONS\n"
                         f"{_trivial_count}/{_total_abl} ablations show <2% difference from baseline "
-                        f"(trivially similar). This means the ablation design is broken.\n"
+                        "(similar measured outcomes). Similarity alone does not establish a defect. "
+                        "Preserve negative findings and decide whether any demonstrated defect "
+                        "requires repair or the result can be reported with its limitations.\n"
                         "Warnings:\n" + "\n".join(f"- {w}" for w in _abl_warnings) + "\n"
                     )
                     logger.warning("C: %d/%d ablations trivial → recommending REFINE", _trivial_count, _total_abl)

@@ -151,7 +151,7 @@ async def main():
             await fulfill(json={"configured": True, "default_model": "fixture-only", "fallback_models": [],
                                       "datasets": [{"id": "auto", "name": "按课题设计", "description": "生成研究"}],
                                       "default_budgets": state["budgets"],
-                                      "budget_limits": {"max_calls": {"min": 4, "max": 1024}, "max_tokens": {"min": 1000, "max": 10000000}, "cpu_seconds": {"min": 30, "max": 28800}}})
+                                      "budget_limits": {"max_calls": {"min": 4}, "max_tokens": {"min": 1000}, "cpu_seconds": {"min": 30}}})
         elif path == "/api/health":
             await fulfill(json={"status": "ok", "framework": "fixture", "version": "browser-test"})
         elif path == "/api/runs" and request.method == "GET":
@@ -296,16 +296,16 @@ async def main():
         await checked(page, "radio", "手动")
         await checked(page, "checkbox", "1. 研究主题")
         await checked(page, "checkbox", "2. 问题分解")
-        await page.get_by_label("模型调用上限", exact=True).fill("140")
-        await page.get_by_label("Token 上限", exact=True).fill("900000")
-        await page.get_by_label("CPU 时间上限（分钟）", exact=True).fill("60.5")
+        await page.get_by_label("模型调用上限", exact=True).fill("1024000")
+        await page.get_by_label("Token 上限", exact=True).fill("8000000000")
+        await page.get_by_label("CPU 时间上限（分钟）", exact=True).fill("480000")
         await expect(page.get_by_label("模型等待上限（分钟）", exact=True)).to_have_value("15")
-        await page.get_by_label("模型等待上限（分钟）", exact=True).fill("16.5")
+        await page.get_by_label("模型等待上限（分钟）", exact=True).fill("30000")
         await page.get_by_role("button", name="创建任务", exact=True).click()
         await expect(page.locator("#approval-heading")).to_have_text("研究主题")
         assert creation[0]["dataset"] == "auto" and creation[0]["mode"] == "manual"
         assert creation[0]["review_stages"] == ["topic_init", "problem_decompose"]
-        assert creation[0]["budgets"] == {"max_calls": 140, "max_tokens": 900000, "cpu_seconds": 3630, "model_timeout_seconds": 990}
+        assert creation[0]["budgets"] == {"max_calls": 1024000, "max_tokens": 8000000000, "cpu_seconds": 28800000, "model_timeout_seconds": 1800000}
         # Quick mode changes preserve the exact pending approval.
         gate_id = state["pending_approval"]["id"]
         await select_option(page, "任务运行模式", "自动")
@@ -342,7 +342,7 @@ async def main():
         assert len(settings_commands) == before_settings
         await page.get_by_label("模型调用上限", exact=True).fill("180")
         timeout_input = page.get_by_label("模型等待上限（分钟）", exact=True)
-        for invalid_timeout in ["0.5", "30.1", ""]:
+        for invalid_timeout in ["0.5", ""]:
             await timeout_input.fill(invalid_timeout)
             await page.get_by_role("button", name="保存设置", exact=True).click()
             assert len(settings_commands) == before_settings
@@ -427,6 +427,22 @@ async def main():
         await expect(page.get_by_role("button", name="保存设置", exact=True)).to_be_enabled()
         await page.get_by_role("button", name="还原", exact=True).click()
         await expect(page.get_by_label("模型调用上限", exact=True)).to_have_value("182")
+        large_settings = {"模型调用上限": "1024000", "Token 上限": "8000000000",
+                          "CPU 时间上限（分钟）": "480000", "模型等待上限（分钟）": "30000"}
+        for label, value in large_settings.items():
+            field = page.get_by_label(label, exact=True)
+            assert await field.get_attribute("max") is None
+            await field.fill(value)
+        usage_before_large = copy.deepcopy(state["usage"])
+        await page.get_by_role("button", name="保存设置", exact=True).click()
+        await expect(page.get_by_role("button", name="保存设置", exact=True)).to_be_disabled()
+        assert state["budgets"] == {"max_calls": 1024000, "max_tokens": 8000000000,
+                                    "cpu_seconds": 28800000, "model_timeout_seconds": 1800000}
+        assert state["usage"] == usage_before_large and state["pending_approval"]["id"] == gate_id
+        await page.reload()
+        await page.get_by_role("tab", name="设置", exact=True).click()
+        for label, value in large_settings.items():
+            await expect(page.get_by_label(label, exact=True)).to_have_value(value)
         await page.get_by_role("tab", name="流程", exact=True).click()
         assert await page.locator(".workflow-phase").count() == 8
         assert await page.locator(".stage-row").count() == 23

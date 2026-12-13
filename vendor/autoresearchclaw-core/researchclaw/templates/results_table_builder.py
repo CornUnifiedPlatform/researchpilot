@@ -57,6 +57,10 @@ def build_results_tables(
         One or more tables.  Usually just one main results table.
     """
     tables: list[LatexTable] = []
+    if registry.structured_condition_summaries:
+        # A factorial study's executed summaries carry distinct metrics and
+        # intervals. This generic scalar table cannot rank all factors together.
+        return tables
 
     # --- Main results table ---
     conditions = _get_reportable_conditions(registry)
@@ -245,6 +249,13 @@ def build_condition_whitelist(registry: VerifiedRegistry) -> str:
         - DQN+Abstraction (3 seeds, mean=278.93)
         - DQN+RawCount (3 seeds, mean=180.80)
     """
+    if registry.structured_condition_summaries:
+        return (
+            "COMPLETED STRUCTURED CONDITIONS (preserve every stated factor):\n"
+            + "\n".join(f"- {name}" for name in sorted(registry.structured_condition_summaries))
+            + "\nUse each metric's recorded summary and interval from the selected evidence; "
+            "do not rank incomparable regimes or infer a single pooled primary result."
+        )
     lines = ["CONDITION WHITELIST (you may ONLY discuss these conditions):"]
     for cond in sorted(registry.conditions.values(), key=lambda c: c.name):
         if cond.n_seeds == 0 or cond.mean is None or not math.isfinite(cond.mean):

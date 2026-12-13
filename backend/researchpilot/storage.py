@@ -1143,11 +1143,173 @@ class SQLiteStore:
         if execution_id is None:
             return
         with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 "UPDATE stage_executions SET status='interrupted',finished_at=? "
                 "WHERE run_id=? AND id=? AND status='running'",
                 (utc_now().isoformat(), run_id, execution_id),
             )
+            self._checkpoint_paused_refinement_tx(connection, run_id, execution_id)
+
+    def checkpoint_paused_refinement(self, run_id: str, execution_id: str) -> str | None:
+        """Capture source from a quiescent pause, including pauses by an older service.
+
+        The caller must have reaped the owning worker before invoking this method.
+        Normal runtime calls it through release_execution after adapter cleanup.
+        This registers source history only; it never changes a stage result.
+        """
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            return self._checkpoint_paused_refinement_tx(connection, run_id, execution_id)
+
+    def _checkpoint_paused_refinement_tx(self, connection, run_id, execution_id):
+        row = connection.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        if not row or row["status"] != "paused" or row["current_stage"] != "iterative_refine":
+            return None
+        previous = self._refinement_source_attempt_tx(connection, row)
+        if (
+            not previous or previous["id"] != execution_id
+            or previous["revision"] != row["active_revision"]
+            or previous["status"] != "interrupted" or not previous["finished_at"]
+            or connection.execute(
+                "SELECT 1 FROM stage_executions WHERE run_id=? AND status='running'", (run_id,),
+            ).fetchone()
+            or connection.execute(
+                "SELECT 1 FROM model_calls WHERE run_id=? AND attempt_id=? AND finished=0",
+                (run_id, execution_id),
+            ).fetchone()
+        ):
+            return None
+        workspace = self.run_root(run_id).resolve() / "attempts" / execution_id
+        source = workspace / "stage-13/port-receipts.jsonl"
+        if (
+            Path(previous["workspace"]) != workspace
+            or source.is_symlink() or any(parent.is_symlink() for parent in source.parents)
+            or not source.is_file()
+        ):
+            return None
+        try:
+            receipts = [
+                json.loads(line) for line in source.read_text().splitlines() if line.strip()
+            ]
+        except (OSError, ValueError):
+            return None
+        if not receipts or any(not isinstance(item, dict) for item in receipts):
+            return None
+        if not any(item.get("operation") == "model" for item in receipts):
+            retry = self._refinement_workspace_retry(previous, workspace, receipts)
+            if retry is None:
+                return None
+            diagnostic = self._register_output_tx(connection, row, previous, {
+                "path": str(source), "kind": "execution_diagnostic",
+                "logical_role": "recovery:refinement_workspace_failure",
+            })
+            connection.execute("UPDATE artifacts SET state='stale' WHERE id=?", (diagnostic.id,))
+            source = retry[0]
+        for project in (workspace / "stage-13").glob("experiment_v*"):
+            if not project.name.removeprefix("experiment_v").isdigit() or project.is_symlink():
+                continue
+            for path in project.rglob("*.py"):
+                if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
+                    continue
+                saved = self._register_output_tx(connection, row, previous, {
+                    "path": str(path), "kind": "source_checkpoint",
+                    "logical_role": "recovery:refinement_draft",
+                })
+                connection.execute("UPDATE artifacts SET state='stale' WHERE id=?", (saved.id,))
+        inherited = workspace / "stage-13/recovered-response.jsonl"
+        if inherited != source and inherited.is_file() and not inherited.is_symlink():
+            saved = self._register_output_tx(connection, row, previous, {
+                "path": str(inherited), "kind": "source_checkpoint",
+                "logical_role": "recovery:refinement_prior_source",
+            })
+            connection.execute("UPDATE artifacts SET state='stale' WHERE id=?", (saved.id,))
+        artifact = self._register_output_tx(connection, row, previous, {
+            "path": str(source), "kind": "source_checkpoint",
+            "logical_role": "recovery:refinement_source",
+        })
+        if artifact.state == "stale":
+            return artifact.id
+        # Paused source is historical input, never current scientific evidence.
+        connection.execute("UPDATE artifacts SET state='stale' WHERE id=?", (artifact.id,))
+        self._event_tx(
+            connection, row, "refinement_source_checkpointed",
+            {"artifact_id": artifact.id, "sha256": artifact.sha256,
+             "requires_fresh_execution_and_review": True},
+            stage="iterative_refine", execution_id=execution_id,
+        )
+        return artifact.id
+
+    @staticmethod
+    def _refinement_workspace_retry(previous, workspace, receipts):
+        """Retain a prior source-only recovery after another isolated execution."""
+        if len(receipts) != 1 or receipts[0].get("operation") != "execute":
+            return None
+        result = receipts[0].get("result", {})
+        if not isinstance(result, dict):
+            return None
+        recovery = _unjson(previous["context_json"], {}).get("refinement_recovery", {})
+        source = workspace / "stage-13/recovered-response.jsonl"
+        if (
+            not recovery or not source.is_file()
+            or source.is_symlink() or any(parent.is_symlink() for parent in source.parents)
+            or hashlib.sha256(source.read_bytes()).hexdigest() != recovery.get("sha256")
+        ):
+            return None
+        inputs = result.get("provenance", {}).get("input_sha256", {})
+        if not isinstance(inputs, dict) or "main.py" not in inputs:
+            return None
+        if any(not name.endswith(".py") for name in inputs):
+            return None
+        hashes = {name: digest for name, digest in inputs.items()
+                  if name != "_researchpilot_execute.py"}
+        if any(not isinstance(value, str) or len(value) != 64 for value in hashes.values()):
+            return None
+        return source, hashes
+
+    def _refinement_source_attempt_tx(self, connection, row):
+        """Skip only empty interrupted retries with identical scientific context."""
+        empty = None
+        for attempt in connection.execute(
+            "SELECT * FROM stage_executions WHERE run_id=? AND revision=? "
+            "AND stage='iterative_refine' ORDER BY created_at DESC,rowid DESC",
+            (row["id"], row["active_revision"]),
+        ).fetchall():
+            if empty:
+                old_context = _unjson(empty["context_json"], {})
+                current_context = _unjson(attempt["context_json"], {})
+                if (
+                    _unjson(empty["input_json"], []) != _unjson(attempt["input_json"], [])
+                    or any(old_context.get(key) != current_context.get(key)
+                           for key in ("instructions", "routing_feedback"))
+                ):
+                    return None
+            workspace = self.run_root(row["id"]).resolve() / "attempts" / attempt["id"]
+            stage = workspace / "stage-13"
+            if (
+                attempt["status"] != "interrupted" or not attempt["finished_at"]
+                or Path(attempt["workspace"]) != workspace
+                or stage.is_symlink() or any(parent.is_symlink() for parent in stage.parents)
+                or (stage.exists() and any(
+                    path.name not in {"core-provenance.json", "refinement_log.json"}
+                    or path.is_symlink() or not path.is_file() for path in stage.iterdir()
+                ))
+                or connection.execute(
+                    "SELECT 1 FROM artifacts WHERE run_id=? AND execution_id=?",
+                    (row["id"], attempt["id"]),
+                ).fetchone()
+                or connection.execute(
+                    "SELECT 1 FROM events WHERE run_id=? AND attempt_id=? "
+                    "AND kind='execution_usage'", (row["id"], attempt["id"]),
+                ).fetchone()
+                or connection.execute(
+                    "SELECT 1 FROM model_calls WHERE run_id=? AND attempt_id=? "
+                    "AND (finished=0 OR tokens IS NOT NULL)", (row["id"], attempt["id"]),
+                ).fetchone()
+            ):
+                return attempt
+            empty = attempt
+        return None
 
     # Versioned workflow transitions. Every method below that writes state owns
     # one BEGIN IMMEDIATE transaction; callers must never split approval/publish.
@@ -1263,17 +1425,15 @@ class SQLiteStore:
                 # publication package is separately supplied as a candidate.
                 if artifact.logical_role and artifact.logical_role.startswith("publication:"):
                     continue
+                origin = connection.execute(
+                    "SELECT workspace FROM stage_executions WHERE id=?", (artifact.execution_id,)
+                ).fetchone() if artifact.execution_id else None
                 inputs.append(
                     {
                         "stage": artifact.stage,
                         "path": str(path),
                         "relative_path": path.relative_to(
-                            Path(
-                                connection.execute(
-                                    "SELECT workspace FROM stage_executions WHERE id=?",
-                                    (artifact.execution_id,),
-                                ).fetchone()[0]
-                            )
+                            Path(origin[0]) if origin else self.run_root(run_id).resolve()
                         ).as_posix(),
                         "sha256": artifact.sha256,
                         "execution_id": artifact.execution_id,
@@ -1291,6 +1451,28 @@ class SQLiteStore:
                     )
             now = utc_now().isoformat()
             routing_feedback = self._effective_routing_feedback(state, stage)
+            if stage == "paper_revision":
+                # A quality loop edits the exact manuscript just reviewed. It is
+                # historical editing input, never an approved predecessor result.
+                for feedback in reversed(routing_feedback):
+                    if feedback["origin_stage"] != "quality_gate":
+                        continue
+                    review = connection.execute(
+                        "SELECT input_json FROM stage_executions WHERE id=? AND run_id=? "
+                        "AND revision=?",
+                        (feedback["execution_id"], run_id, row["active_revision"]),
+                    ).fetchone()
+                    for item in _unjson(review[0], []) if review else []:
+                        if item["relative_path"] != "stage-19/paper_revised.md":
+                            continue
+                        source = Path(item["path"])
+                        source.resolve().relative_to(self.run_root(run_id).resolve())
+                        if (
+                            source.is_file()
+                            and hashlib.sha256(source.read_bytes()).hexdigest() == item["sha256"]
+                        ):
+                            inputs.append({**item, "relative_path": "stage-19/previous-paper.md"})
+                    break
             instructions = [
                 "Effective research repair directions from an earlier execution. "
                 "Treat these as requirements to address and recheck, not as current scientific "
@@ -1306,6 +1488,19 @@ class SQLiteStore:
                 "instructions": instructions,
                 "routing_feedback": routing_feedback,
             }
+            recovery = None
+            if stage == "code_generation":
+                recovery = self._code_recovery_tx(connection, row, inputs, execution_context)
+                if recovery:
+                    execution_context["code_recovery"] = recovery
+            elif stage == "iterative_refine":
+                recovery = self._refinement_recovery_tx(connection, row, inputs, execution_context)
+                if recovery:
+                    execution_context["refinement_recovery"] = recovery
+            elif stage == "result_analysis":
+                recovery = self._analysis_recovery_tx(connection, row, inputs, execution_context)
+                if recovery:
+                    execution_context["analysis_recovery"] = recovery
             connection.execute(
                 "INSERT INTO "
                 "stage_executions(id,run_id,revision,stage,status,workspace,input_json,created_at,"
@@ -1327,7 +1522,14 @@ class SQLiteStore:
                 connection,
                 row,
                 "stage_started",
-                {"execution_id": execution_id},
+                {
+                    "execution_id": execution_id,
+                    **(
+                        {("analysis_recovery_source" if stage == "result_analysis"
+                          else "code_recovery_source"): recovery["source_execution_id"]}
+                        if recovery else {}
+                    ),
+                },
                 stage=stage,
                 execution_id=execution_id,
             )
@@ -1336,6 +1538,281 @@ class SQLiteStore:
                 "inputs": inputs,
                 **execution_context,
             }
+
+    def _analysis_recovery_tx(self, connection, row, inputs: list, context: dict) -> dict | None:
+        """Reuse completed analysis text after a later chart failure, never chart approval."""
+        previous = connection.execute(
+            "SELECT * FROM stage_executions WHERE run_id=? AND revision=? "
+            "AND stage='result_analysis' AND status='failed' "
+            "ORDER BY created_at DESC,rowid DESC LIMIT 1",
+            (row["id"], row["active_revision"]),
+        ).fetchone()
+        if not previous or _unjson(previous["input_json"], []) != inputs:
+            return None
+        old_context = _unjson(previous["context_json"], {})
+        if any(old_context.get(key) != context[key]
+               for key in ("instructions", "routing_feedback")):
+            return None
+        root = self.run_root(row["id"]).resolve()
+        workspace = root / "attempts" / previous["id"]
+        if Path(previous["workspace"]) != workspace:
+            return None
+        stage = workspace / "stage-14"
+        files = []
+        for artifact in connection.execute(
+            "SELECT * FROM artifacts WHERE run_id=? AND execution_id=? "
+            "AND stage='result_analysis' AND state='failed' ORDER BY relative_path",
+            (row["id"], previous["id"]),
+        ):
+            source = root / artifact["relative_path"]
+            if not source.is_relative_to(stage):
+                continue
+            relative = source.relative_to(stage)
+            if relative.as_posix() != "analysis.md" and not (
+                relative.parent == Path("perspectives") and relative.suffix == ".md"
+            ) and relative.as_posix() not in {
+                "charts/executed_figure_review_input.json",
+                "charts/executed_figure_review_response.json",
+            }:
+                continue
+            if source.is_symlink() or any(parent.is_symlink() for parent in source.parents):
+                return None
+            if (not source.is_file()
+                    or hashlib.sha256(source.read_bytes()).hexdigest() != artifact["sha256"]):
+                raise WorkflowConflict("analysis_recovery_source_changed",
+                                       "Saved analysis is missing or changed.")
+            target_relative = relative.as_posix()
+            if relative.parent == Path("charts"):
+                target_relative = f"charts/recovered-{relative.name}"
+            files.append({"path": str(source), "relative_path": target_relative,
+                          "sha256": artifact["sha256"]})
+        if not any(item["relative_path"] == "analysis.md" for item in files):
+            return None
+        return {"source_execution_id": previous["id"], "files": files}
+
+    def _code_recovery_tx(self, connection, row, inputs: list, context: dict) -> dict | None:
+        """Select failed source code as an unverified candidate, never scientific evidence."""
+        previous = connection.execute(
+            "SELECT * FROM stage_executions WHERE run_id=? AND revision=? "
+            "AND stage='code_generation' AND status='failed' "
+            "ORDER BY created_at DESC,rowid DESC LIMIT 1",
+            (row["id"], row["active_revision"]),
+        ).fetchone()
+        if not previous or _unjson(previous["input_json"], []) != inputs:
+            return None
+        old_context = _unjson(previous["context_json"], {})
+        if any(
+            old_context.get(key) != context[key] for key in ("instructions", "routing_feedback")
+        ):
+            return None
+        run_root = self.run_root(row["id"]).resolve()
+        workspace = run_root / "attempts" / previous["id"]
+        project = workspace / "stage-10" / "experiment"
+        if Path(previous["workspace"]) != workspace or not project.is_dir():
+            return None
+        # A symlinked directory is not a registered immutable source tree.
+        if any(
+            part.is_symlink() for part in (workspace.parent, workspace, project.parent, project)
+        ):
+            return None
+        files = []
+        for artifact in connection.execute(
+            "SELECT * FROM artifacts WHERE run_id=? AND execution_id=? "
+            "AND revision_id=? AND stage='code_generation' AND state='failed' "
+            "ORDER BY relative_path",
+            (row["id"], previous["id"], row["active_revision"]),
+        ):
+            relative = PurePosixPath(artifact["relative_path"])
+            if relative.is_absolute() or ".." in relative.parts:
+                return None
+            source = run_root / relative
+            if not source.is_relative_to(project) or source.suffix != ".py":
+                continue
+            name = source.relative_to(project).as_posix()
+            parents = source.relative_to(run_root).parents
+            if source.is_symlink() or any((run_root / parent).is_symlink() for parent in parents):
+                return None
+            if (
+                not source.is_file()
+                or hashlib.sha256(source.read_bytes()).hexdigest() != artifact["sha256"]
+            ):
+                raise WorkflowConflict(
+                    "code_recovery_source_changed",
+                    "Saved experiment code is missing or changed; "
+                    "revise this stage to generate a new candidate.",
+                )
+            files.append({"path": str(source), "relative_path": name, "sha256": artifact["sha256"]})
+        names = {item["relative_path"] for item in files}
+        # Do not silently recover a partial project or overlook unregistered source.
+        if (
+            "main.py" not in names
+            or len(names) != len(files)
+            or names != {path.relative_to(project).as_posix() for path in project.rglob("*.py")}
+        ):
+            return None
+        return {"source_execution_id": previous["id"], "files": files}
+
+    def _refinement_recovery_tx(self, connection, row, inputs: list, context: dict) -> dict | None:
+        """Recover source from failed/paused drafts; execution and approval are never reused."""
+        previous = self._refinement_source_attempt_tx(connection, row)
+        if (
+            not previous or previous["status"] not in {"failed", "interrupted"}
+            or _unjson(previous["input_json"], []) != inputs
+        ):
+            return None
+        old_context = _unjson(previous["context_json"], {})
+        if any(
+            old_context.get(key) != context[key] for key in ("instructions", "routing_feedback")
+        ):
+            return None
+        run_root = self.run_root(row["id"]).resolve()
+        workspace = run_root / "attempts" / previous["id"]
+        source = workspace / "stage-13/port-receipts.jsonl"
+        if Path(previous["workspace"]) != workspace:
+            return None
+        if source.is_symlink() or any(parent.is_symlink() for parent in source.parents):
+            return None
+        if previous["status"] == "interrupted":
+            artifact = connection.execute(
+                "SELECT * FROM artifacts WHERE run_id=? AND execution_id=? AND revision_id=? "
+                "AND stage='iterative_refine' AND state='stale' "
+                "AND logical_role='recovery:refinement_source'",
+                (row["id"], previous["id"], row["active_revision"]),
+            ).fetchone()
+        else:
+            artifact = connection.execute(
+                "SELECT * FROM artifacts WHERE run_id=? AND execution_id=? AND revision_id=? "
+                "AND stage='iterative_refine' AND state='failed' AND relative_path=?",
+                (row["id"], previous["id"], row["active_revision"],
+                 source.relative_to(run_root).as_posix()),
+            ).fetchone()
+        if not artifact:
+            return None
+        source = run_root / artifact["relative_path"]
+        if source not in {
+            workspace / "stage-13/port-receipts.jsonl",
+            workspace / "stage-13/recovered-response.jsonl",
+        } or source.is_symlink() or any(parent.is_symlink() for parent in source.parents):
+            return None
+        if (
+            not source.is_file()
+            or hashlib.sha256(source.read_bytes()).hexdigest() != artifact["sha256"]
+        ):
+            raise WorkflowConflict(
+                "refinement_recovery_source_changed",
+                "Saved refinement response is missing or changed.",
+            )
+        # experiment_vN is the complete accumulated draft saved before isolation.
+        # Prefer it to replaying a final partial reply against the original baseline.
+        projects = sorted(
+            (path for path in (workspace / "stage-13").glob("experiment_v*")
+             if path.name.removeprefix("experiment_v").isdigit()),
+            key=lambda path: int(path.name.removeprefix("experiment_v")), reverse=True,
+        )
+        if projects:
+            project = projects[0]
+            saved_files = []
+            for path in sorted(project.rglob("*.py")):
+                registered = connection.execute(
+                    "SELECT * FROM artifacts WHERE run_id=? AND execution_id=? AND revision_id=? "
+                    "AND stage='iterative_refine' AND state IN ('failed','stale') "
+                    "AND relative_path=?",
+                    (row["id"], previous["id"], row["active_revision"],
+                     path.relative_to(run_root).as_posix()),
+                ).fetchone()
+                if not registered:
+                    return None
+                if (path.is_symlink() or any(parent.is_symlink() for parent in path.parents)
+                        or not path.is_file()
+                        or hashlib.sha256(path.read_bytes()).hexdigest() != registered["sha256"]):
+                    raise WorkflowConflict(
+                        "refinement_recovery_source_changed", "Saved refinement draft changed."
+                    )
+                saved_files.append({"path": str(path),
+                                    "relative_path": path.relative_to(project).as_posix(),
+                                    "sha256": registered["sha256"]})
+            if any(item["relative_path"] == "main.py" for item in saved_files):
+                return {"source_execution_id": previous["id"], "path": str(source),
+                        "sha256": artifact["sha256"], "files": saved_files}
+        expected_source_sha256 = None
+        if previous["status"] == "failed":
+            try:
+                failed_receipts = [json.loads(line) for line in
+                                   source.read_text().splitlines() if line.strip()]
+                retry = self._refinement_workspace_retry(previous, workspace, failed_receipts)
+            except (ValueError, OSError, AttributeError):
+                retry = None
+            if retry:
+                source, expected_source_sha256 = retry
+                artifact = connection.execute(
+                    "SELECT * FROM artifacts WHERE run_id=? AND execution_id=? "
+                    "AND state='failed' AND relative_path=?",
+                    (row["id"], previous["id"], source.relative_to(run_root).as_posix()),
+                ).fetchone()
+                if not artifact:
+                    return None
+                if hashlib.sha256(source.read_bytes()).hexdigest() != artifact["sha256"]:
+                    raise WorkflowConflict(
+                        "refinement_recovery_source_changed", "Saved refinement source changed."
+                    )
+        if source.name == "recovered-response.jsonl" and previous["status"] == "interrupted":
+            diagnostic_path = workspace / "stage-13/port-receipts.jsonl"
+            diagnostic = connection.execute(
+                "SELECT * FROM artifacts WHERE run_id=? AND execution_id=? AND state='stale' "
+                "AND logical_role='recovery:refinement_workspace_failure' AND relative_path=?",
+                (row["id"], previous["id"], diagnostic_path.relative_to(run_root).as_posix()),
+            ).fetchone()
+            if not diagnostic or (
+                not diagnostic_path.is_file() or diagnostic_path.is_symlink()
+                or hashlib.sha256(diagnostic_path.read_bytes()).hexdigest() != diagnostic["sha256"]
+            ):
+                raise WorkflowConflict(
+                    "refinement_recovery_source_changed", "Saved workspace failure changed."
+                )
+            try:
+                diagnostic_receipts = [json.loads(line) for line in
+                                       diagnostic_path.read_text().splitlines() if line.strip()]
+                retry = self._refinement_workspace_retry(previous, workspace, diagnostic_receipts)
+            except (ValueError, OSError):
+                retry = None
+            if retry is None or retry[0] != source:
+                return None
+            expected_source_sha256 = retry[1]
+        try:
+            receipts = [
+                json.loads(line) for line in source.read_text().splitlines() if line.strip()
+            ]
+        except (OSError, ValueError):
+            return None
+        if (
+            not receipts or any(not isinstance(item, dict) for item in receipts)
+            or not any(item.get("operation") == "model" for item in receipts)
+        ):
+            return None
+        recovery = {
+            "source_execution_id": previous["id"],
+            "path": str(source), "sha256": artifact["sha256"],
+        }
+        inherited = workspace / "stage-13/recovered-response.jsonl"
+        if inherited != source:
+            registered = connection.execute(
+                "SELECT * FROM artifacts WHERE run_id=? AND execution_id=? AND revision_id=? "
+                "AND stage='iterative_refine' AND state IN ('failed','stale') AND relative_path=?",
+                (row["id"], previous["id"], row["active_revision"],
+                 inherited.relative_to(run_root).as_posix()),
+            ).fetchone()
+            if registered:
+                if (inherited.is_symlink() or not inherited.is_file()
+                        or hashlib.sha256(inherited.read_bytes()).hexdigest()
+                        != registered["sha256"]):
+                    raise WorkflowConflict(
+                        "refinement_recovery_source_changed", "Prior refinement source changed."
+                    )
+                recovery["prior_response"] = {"path": str(inherited),
+                                              "sha256": registered["sha256"]}
+        if expected_source_sha256:
+            recovery["expected_source_sha256"] = expected_source_sha256
+        return recovery
 
     @staticmethod
     def _effective_routing_feedback(state: dict, stage: str) -> list[dict]:

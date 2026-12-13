@@ -1,0 +1,9 @@
+{
+  "contamination_15pct": {
+    "huber_rmse": 1.7707,
+    "ols_rmse": 3.5990,
+    "ridge_rmse": 3.5812,
+    "relative_reduction": 0.508
+  },
+  "seeds": 30
+}

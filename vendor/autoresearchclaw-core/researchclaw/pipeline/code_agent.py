@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from researchclaw.ports import PortError
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -1000,7 +1002,10 @@ class CodeAgent:
         # explicitly; a failed repair must not be labelled executable code.
         result = self._run_in_sandbox(files)
         if result.returncode != 0 or result.timed_out:
-            raise RuntimeError("Code repair exhausted without a successful isolated execution")
+            raise RuntimeError(
+                "Code repair exhausted without a successful isolated execution: "
+                + self._execution_diagnostic(result)
+            )
         return files
 
     def _generate_code(
@@ -1333,6 +1338,9 @@ class CodeAgent:
         for r in range(self._cfg.review_max_rounds):
             rounds += 1
             files_ctx = self._format_files(files)
+            from researchclaw.pipeline.stage_impls._code_evidence import execution_evidence
+
+            current_execution = execution_evidence(self._stage_dir, files)
 
             sp = self._pm.sub_prompt(
                 "code_reviewer",
@@ -1341,7 +1349,15 @@ class CodeAgent:
                 metric=metric,
                 files_context=files_ctx,
             )
-            resp = self._chat(sp.system, sp.user, max_tokens=4096)
+            resp = self._chat(
+                sp.system,
+                sp.user + "\n\nCURRENT EXACT-CODE EXECUTION EVIDENCE:\n"
+                + json.dumps(current_execution, ensure_ascii=False)
+                + "\nHistorical diagnostics describe earlier attempts. Check whether the current "
+                "code and matching execution receipts show those errors remain. Successful "
+                "execution does not establish scientific correctness; check the approved plan.",
+                max_tokens=4096,
+            )
 
             review = self._parse_json(resp.content)
             if not isinstance(review, dict) or not review:
@@ -1368,9 +1384,14 @@ class CodeAgent:
                 "Fix ALL of them while preserving the experiment design.\n\n"
                 "## Critical Issues\n"
                 + "\n".join(f"- {issue}" for issue in critical)
+                + f"\n\n## Approved Experiment Plan\n{exp_plan}"
                 + f"\n\n## Current Code\n{files_ctx}\n\n"
-                "Output ALL files in ```filename:xxx.py``` format, "
-                "including unchanged files."
+                "For large files, return minimal exact-edit JSON: "
+                '{"edits":[{"filename":"analysis.py","old":"exact unique current '
+                'substring including whitespace","new":"replacement substring"}]}. '
+                "Each old substring must occur exactly once; edits apply in order. "
+                "Alternatively return COMPLETE changed files in ```filename:xxx.py``` format. "
+                "Preserve existing interfaces and all approved scientific requirements."
             )
             sys_prompt = self._pm.system("code_generation")
             fix_resp = self._chat(sys_prompt, fix_prompt, max_tokens=16384)
@@ -1452,7 +1473,7 @@ class CodeAgent:
             raise RuntimeError("No sandbox factory configured")
 
         self._runs += 1
-        timeout = timeout_sec or self._cfg.exec_fix_timeout_sec
+        timeout = self._cfg.exec_fix_timeout_sec if timeout_sec is None else timeout_sec
 
         # Write files to a numbered attempt directory
         run_dir = self._stage_dir / "agent_runs" / f"attempt_{self._runs:03d}"
@@ -1472,13 +1493,46 @@ class CodeAgent:
             result = sandbox.run_project(run_dir, timeout_sec=timeout)
         except Exception as exc:
             self._log_event(f"  Sandbox run failed: {exc}")
-            result = _SimpleResult(
-                returncode=1,
-                stdout="",
-                stderr=f"Sandbox exception: {exc}",
-            )
+            # Infrastructure failures must retain their real cause. Feeding a
+            # failed execution service to the model as a Python bug cannot fix it.
+            raise
+
+        if getattr(result, "cancelled", False):
+            raise PortError({
+                "code": "code_validation_cancelled",
+                "message": "代码验证执行已取消。" + self._execution_diagnostic(result),
+                "recoverable": True,
+            })
+        if result.timed_out:
+            allocated = getattr(result, "timeout_sec", None)
+            if allocated is None:
+                allocated = timeout
+            raise PortError({
+                "code": "code_validation_timeout",
+                "message": (
+                    f"代码验证执行超时：已运行 {result.elapsed_sec:g} 秒，"
+                    f"分配时限为 {allocated:g} 秒。请检查任务 CPU 预算或显式执行时限。"
+                    + self._execution_diagnostic(result)
+                ),
+                "recoverable": True,
+            })
+        if result.returncode < 0:
+            raise PortError({
+                "code": "code_validation_terminated",
+                "message": "代码验证进程异常终止。" + self._execution_diagnostic(result),
+                "recoverable": True,
+            })
 
         return result
+
+    @staticmethod
+    def _execution_diagnostic(result: Any) -> str:
+        """Preserve executed evidence instead of guessing why a process failed."""
+        return (
+            f"exit status {result.returncode}; elapsed {result.elapsed_sec:g}s; "
+            f"stderr: {(result.stderr or '').strip()[-1500:] or '(empty)'}; "
+            f"stdout: {(result.stdout or '').strip()[-500:] or '(empty)'}"
+        )
 
     def _extract_files(self, content: str) -> dict[str, str]:
         """Extract multi-file code blocks from LLM output."""

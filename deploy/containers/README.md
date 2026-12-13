@@ -32,6 +32,20 @@ Docker's default seccomp/AppArmor policy and an init process. CPU, memory, swap,
 PID, open-file, file-size, wall-time and stdout/stderr limits apply. There is no
 automatic package installation, host-shell command interface or unisolated fallback.
 
+The `/work` allocation defaults to 1 GiB and can be set through
+`RESEARCHPILOT_EXECUTION_OUTPUT_MB`. Include the peak space for atomic replacement
+(old and new result files coexist) when sizing it, within the container's memory
+allocation. There is no application ceiling on this setting. An uncaught ENOSPC
+failure preserves partial outputs and returns `execution_workspace_full`; the core
+must stop with that environment error instead of asking a model to rewrite code.
+The partial result cannot be selected as successful scientific evidence.
+Stdout and stderr capture default to 16 MiB per stream, configured with
+`RESEARCHPILOT_EXECUTION_LOG_BYTES` without an application upper ceiling. The old
+64 KiB capture terminated ordinary per-condition scientific metric reporting.
+A genuinely exceeded capture allocation records `execution_log_limit` and
+preserves the failed receipt before stopping the stage; it must not invoke code
+repair or be represented as a successful execution.
+
 An inert root-owned `sleep` process, with every capability dropped, limits container
 life to the requested execution deadline plus 90 seconds for setup/collection.
 All Python/TeX/helper processes are explicitly UID/GID 65534 and cannot signal this

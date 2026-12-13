@@ -531,7 +531,6 @@ def check_class_quality(all_files: dict[str, str]) -> list[str]:
                     # Approximate method body size
                     m_start = item.lineno
                     m_end = item.end_lineno or item.lineno
-                    body_len = m_end - m_start
                     method_sources[item.name] = f"{fname}:{m_start}-{m_end}"
 
                     # Check for nn.Module creation inside forward()
@@ -960,14 +959,14 @@ def check_undefined_calls(code: str, fname: str = "main.py") -> list[str]:
 def check_filename_collisions(files: dict[str, str]) -> list[str]:
     """BUG-202: Detect local .py filenames that shadow pip/stdlib packages.
 
-    The LLM commonly generates ``config.py``, ``models.py``, etc. which get
-    shadowed by pip-installed packages (e.g. ``pip install config``).  The
-    result is an import crash at runtime.
+    Project-local configuration modules are intentional imports, not evidence
+    of an installed-package collision. Only known stdlib collisions can be
+    identified from the filename alone; actual third-party import failures
+    require execution/import evidence.
     """
     # Filenames (without .py) that are known to collide with pip/stdlib packages.
     _SHADOW_RISK: set[str] = {
-        # pip packages frequently installed as transitive deps
-        "config", "test", "tests", "types", "typing_extensions",
+        "types", "typing_extensions",
         # stdlib modules the LLM might accidentally shadow
         "io", "logging", "json", "time", "random", "copy", "math",
         "os", "sys", "collections", "functools", "abc", "re",

@@ -5,7 +5,7 @@ def test_model_defaults_and_environment_override(tmp_path, monkeypatch):
     monkeypatch.delenv("RESEARCHPILOT_MODEL", raising=False)
     monkeypatch.delenv("RESEARCHPILOT_REASONING_EFFORT", raising=False)
     settings = Settings.load(tmp_path)
-    assert settings.preferred_model == "gpt-5.6-terra"
+    assert settings.preferred_model == "gpt-6-astra"
     assert settings.reasoning_effort == "xhigh"
     assert settings.fallback_models == ()
 

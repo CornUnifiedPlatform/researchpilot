@@ -7,7 +7,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from dotenv import dotenv_values
 
-DEFAULT_MODEL = "gpt-5.6-terra"
+DEFAULT_MODEL = "gpt-6-astra"
 FALLBACK_MODELS = ()
 
 
@@ -46,8 +46,8 @@ class Settings:
     execution_memory_mb: int = 2048
     execution_cpus: float = 2.0
     execution_pids: int = 128
-    execution_output_mb: int = 256
-    execution_max_output_chars: int = 65536
+    execution_output_mb: int = 1024
+    execution_max_output_chars: int = 16 * 1024 * 1024
     max_research_loops: int = 3
     model_max_output_tokens: int = 32768
     model_attempts_per_candidate: int = 3
@@ -81,6 +81,10 @@ class Settings:
             preferred_model=value("RESEARCHPILOT_MODEL") or DEFAULT_MODEL,
             reasoning_effort=value("RESEARCHPILOT_REASONING_EFFORT") or "xhigh",
             execution_image=value("RESEARCHPILOT_EXECUTION_IMAGE") or "researchpilot-cpu:1",
+            execution_output_mb=int(value("RESEARCHPILOT_EXECUTION_OUTPUT_MB") or 1024),
+            execution_max_output_chars=int(
+                value("RESEARCHPILOT_EXECUTION_LOG_BYTES") or 16 * 1024 * 1024
+            ),
             cors_origins=tuple(
                 item.strip()
                 for item in (

@@ -14,7 +14,7 @@ import yaml  # noqa: F401 — available for downstream use
 
 from researchclaw.adapters import AdapterBundle
 from researchclaw.config import RCConfig
-from researchclaw.llm.client import LLMClient
+from researchclaw.llm.client import LLMClient, has_complete_evidence
 from researchclaw.pipeline._domain import _detect_domain  # noqa: F401
 from researchclaw.pipeline._helpers import (
     StageResult,
@@ -64,11 +64,19 @@ def _get_review_compiled_pdf():
 def _collect_experiment_evidence(run_dir: Path) -> str:
     """Review exact selected measurements and complete executed source."""
     from researchclaw.experiment.selection import selected_experiment
+    from researchclaw.llm.client import has_complete_evidence
+
+    if has_complete_evidence():
+        return (
+            "The authoritative selected scientific evidence message supplies "
+            "selected aggregate results, condition/seed coverage and raw source locators, "
+            "computed analyses and complete executed source. Assess the supplied summaries; do not claim individual review of referenced raw records."
+        )
 
     selected = selected_experiment(run_dir)
     receipt = json.loads((run_dir / selected["selection_receipt"]).read_text())
     project = run_dir / receipt["selected_project"]
-    parts = [json.dumps(selected, ensure_ascii=False, indent=2)]
+    parts = [json.dumps(selected, ensure_ascii=False)]
     for name in sorted(receipt["project_hashes"]):
         if Path(name).suffix == ".py" and not name.startswith("_researchpilot_"):
             parts.append(f"### Executed source: {name}\n```python\n"
@@ -232,7 +240,12 @@ def _execute_paper_revision(
     llm: LLMClient | None = None,
     prompts: PromptManager | None = None,
 ) -> StageResult:
-    draft = _read_prior_artifact(run_dir, "paper_draft.md") or ""
+    draft = (
+        _read_prior_artifact(run_dir, "previous-paper.md")
+        or _read_prior_artifact(run_dir, "revision-base.md")
+        or _read_prior_artifact(run_dir, "paper_draft.md")
+        or ""
+    )
     reviews = _read_prior_artifact(run_dir, "reviews.md") or ""
     draft_word_count = len(draft.split())
 
@@ -295,6 +308,16 @@ def _execute_paper_revision(
         # prompt bank; no adapter overlay.
         _revision_system = sp.system
         _revision_user = sp.user
+        if _read_prior_artifact(run_dir, "publication-reporting.json"):
+            _revision_user += (
+                "\nCompleted post-execution reporting is supplied in stage-14/publication-*. "
+                "Use these actual tables and the versioned erratum to resolve the requested "
+                "reporting corrections. The package includes these same files under data/. "
+                "The quality stage computes exact current body/section word counts and "
+                "citation recency in data/manuscript-statistics.json after this revision; "
+                "do not invent those counts or add irrelevant citations. Preserve already "
+                "correct sections and focus on the remaining explicit corrections.\n"
+            )
         # R10-Fix2: Ensure max_tokens is sufficient for full paper revision
         revision_max_tokens = sp.max_tokens
         if revision_max_tokens and draft_word_count > 0:
@@ -465,22 +488,12 @@ def _execute_quality_gate(
 
         # BUG-25: Inject experiment status into quality gate prompt
         _exp_context = ""
-        if _exp_summary and isinstance(_exp_summary, dict):
-            _exp_status_keys = {
-                k: _exp_summary.get(k) for k in (
-                    "total_conditions", "total_metric_keys",
-                    "metrics_summary",
-                ) if _exp_summary.get(k) is not None
-            }
-            # BUG-180: Include condition count from condition_summaries
-            _cond_summ = _exp_summary.get("condition_summaries", {})
-            if isinstance(_cond_summ, dict) and _cond_summ:
-                _exp_status_keys["completed_conditions"] = len(_cond_summ)
-                _exp_status_keys["condition_names"] = list(_cond_summ.keys())[:20]
-            if _best_run := _exp_summary.get("best_run"):
-                _exp_status_keys["best_run_status"] = (
-                    _best_run.get("status") if isinstance(_best_run, dict) else str(_best_run)
-                )
+        if has_complete_evidence():
+            # LLMClient injects the full selected evidence once. The legacy
+            # summary repeats its record tables and condition summaries, which
+            # can push an otherwise valid request beyond the model context.
+            _exp_context = "\n\n" + _collect_experiment_evidence(run_dir)
+        elif _exp_summary and isinstance(_exp_summary, dict):
             _exp_context = (
                 "\n\nExperiment summary (for cross-checking reported numbers):\n"
                 + json.dumps(_exp_summary, indent=2, default=str)
@@ -496,10 +509,22 @@ def _execute_quality_gate(
             quality_threshold=str(config.research.quality_threshold),
             revised=paper_for_eval + _exp_context,
         )
+        editorial_policy = (
+            "\nPublication policy: judge whether the actual findings are supported and "
+            "explained, with an honest scope and limitations. Word-count ranges, section "
+            "lengths, citation-recency percentages, boldface and optional legend styling "
+            "are editorial recommendations, not hard release requirements. Do not fail "
+            "the score threshold or demand a full rewrite solely for those targets. "
+            "Do not add prose merely to reach a quota. Clearly label any unmet editorial "
+            "targets as recommendations. Required actions must identify a substantive "
+            "unsupported claim, incorrect measurement/citation, or explanation necessary "
+            "to interpret the result. Accurate tables and supplied supplements count as "
+            "reported evidence; preserve negative and inconclusive findings.\n"
+        )
         resp = _chat_with_prompt(
             _judge_llm,
             sp.system,
-            sp.user,
+            sp.user + editorial_policy,
             json_mode=sp.json_mode,
             max_tokens=sp.max_tokens,
         )

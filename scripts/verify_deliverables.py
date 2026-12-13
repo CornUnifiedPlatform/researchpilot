@@ -928,6 +928,8 @@ def _check_generic_measurements(
         return
     ids: set[str] = set()
     indexed: dict[str, dict] = {}
+    # Keep this local: another validation must reparse replacement bundle bytes.
+    parsed_sources: dict[str, Any] = {}
     for measurement in measurements:
         if not isinstance(measurement, dict):
             errors.append("invalid measurement record")
@@ -954,8 +956,23 @@ def _check_generic_measurements(
             continue
         value = None
         try:
+            source_path = locator["path"]
+            if source_path not in parsed_sources:
+                try:
+                    if source_path.endswith(".json"):
+                        parsed_sources[source_path] = json.loads(source)
+                    elif source_path.endswith(".csv"):
+                        parsed_sources[source_path] = list(
+                            csv.DictReader(io.StringIO(source.decode("utf-8-sig")))
+                        )
+                    else:
+                        raise ValueError("unsupported measurement source format")
+                except (ValueError, TypeError) as exc:
+                    parsed_sources[source_path] = exc
+            value = parsed_sources[source_path]
+            if isinstance(value, Exception):
+                raise value.with_traceback(None)
             if locator["path"].endswith(".json"):
-                value = json.loads(source)
                 pointer = locator.get("pointer", "")
                 if not isinstance(pointer, str) or not pointer.startswith("/"):
                     raise ValueError("missing JSON pointer")
@@ -968,13 +985,10 @@ def _check_generic_measurements(
                     else:
                         value = value[part]
             elif locator["path"].endswith(".csv"):
-                rows = list(csv.DictReader(io.StringIO(source.decode("utf-8-sig"))))
                 row = locator.get("row")
                 if not isinstance(row, int) or isinstance(row, bool) or row < 0:
                     raise ValueError("invalid CSV row index")
-                value = float(rows[row][locator["column"]])
-            else:
-                raise ValueError("unsupported measurement source format")
+                value = float(value[row][locator["column"]])
         except (ValueError, TypeError, KeyError, IndexError):
             errors.append(f"measurement {identifier}: cannot resolve result locator")
             continue

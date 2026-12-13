@@ -517,6 +517,13 @@ def _execute_iterative_refine(
 
     best_metric = baseline_metric
     best_version = "experiment/"
+    from researchclaw.experiment.scientific_refinement import (
+        verify_additive_execution, routed_requirements,
+    )
+    scientific_requirements = routed_requirements() if baseline_metric is None else []
+    scientific_revision_selected = False
+    scientific_review_feedback = ""
+    scientific_draft_files = dict(best_files)
     # BUG-58: Recover best_metric from best previous PIVOT cycle
     if _best_prev_metric is not None and _is_better(_best_prev_metric, best_metric):
         best_metric = _best_prev_metric
@@ -655,6 +662,13 @@ def _execute_iterative_refine(
 
     # P1: Track metrics history for saturation detection
     _metrics_history: list[float | None] = [baseline_metric]
+    from researchclaw.pipeline.stage_impls._code_evidence import resumed_refinement_response
+
+    recovered_response, recovery_metadata = resumed_refinement_response(run_dir, best_files)
+    if recovery_metadata:
+        (stage_dir / "refinement-recovery.json").write_text(
+            json.dumps(recovery_metadata, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
 
     for iteration in range(1, max_iterations + 1):
         # BUG-57: Check wall-clock time before starting a new iteration
@@ -702,7 +716,8 @@ def _execute_iterative_refine(
                 )
                 logger.warning("Stage 13: metric saturation detected, injecting difficulty upgrade hint")
 
-        files_context = _files_to_context(best_files)
+        repair_files = scientific_draft_files if scientific_requirements else best_files
+        files_context = _files_to_context(repair_files)
         # BUG-10 fix: anchor refinement to original experiment plan
         _exp_plan_anchor = ""
         if _exp_plan_text.strip():
@@ -724,6 +739,23 @@ def _execute_iterative_refine(
 
         # --- Timeout-aware prompt injection ---
         user_prompt = ip.user + _saturation_hint
+        if scientific_requirements:
+            user_prompt += (
+                "\n\nThis is a requested additive scientific audit, not scalar-score optimization. "
+                "Preserve all existing measured records, seeds, conditions, protocol values and "
+                "existing analyses exactly. Add the requested audits/reanalyses under new analyses "
+                "fields in the canonical results.json. Do not invent a global primary score or "
+                "change original results to manufacture improvement or non-identical conditions. "
+                "You may add complete Python modules. Preserve all existing functions/class "
+                "methods and the entry point in replaced files; integrate audits through calls "
+                "without deleting or renaming existing interfaces. "
+                "The runner executes main.py directly. Return the actual integrated file changes, "
+                "not a patch-generator script or instructions to run a separate setup command. "
+                "A successful fresh isolated execution, deterministic preservation checks and "
+                "the existing analysis and research-decision stages will assess the additions.\n"
+                + json.dumps(scientific_requirements, ensure_ascii=False)
+                + "\nPrevious scientific review findings:\n" + scientific_review_feedback
+            )
         if prior_timed_out and baseline_metric is None:
             timeout_refine_attempts += 1
             timeout_hint = (
@@ -742,12 +774,15 @@ def _execute_iterative_refine(
             )
 
         try:
-            response = _chat_with_prompt(
-                llm,
-                ip.system,
-                user_prompt,
-                max_tokens=ip.max_tokens or 8192,
-            )
+            if iteration == 1 and recovered_response is not None:
+                response = recovered_response
+            else:
+                response = _chat_with_prompt(
+                    llm,
+                    ip.system,
+                    user_prompt,
+                    max_tokens=ip.max_tokens or 8192,
+                )
         except RuntimeError as exc:
             if "ACP prompt timed out after" in str(exc):
                 logger.warning(
@@ -760,10 +795,34 @@ def _execute_iterative_refine(
                     iteration=iteration,
                 )
             raise
-        extracted_files = validated_replacements(response.content, best_files)
+        if scientific_requirements:
+            from researchclaw.experiment.repair import (
+                InvalidRepair, complete_replacements, materialize_literal_patch,
+            )
+
+            try:
+                extracted_files = complete_replacements(
+                    response.content, repair_files, allow_new_files=True,
+                )
+                extracted_files = materialize_literal_patch({**repair_files, **extracted_files})
+                if all(repair_files.get(name) == source for name, source in extracted_files.items()):
+                    raise InvalidRepair("Requested scientific audit returned unchanged source")
+            except InvalidRepair as exc:
+                scientific_review_feedback = str(exc)
+                log["iterations"].append({
+                    "iteration": iteration, "validation_ok": False,
+                    "validation_summary": scientific_review_feedback,
+                    "selection_eligible": False, "executed": False,
+                })
+                _write_refinement_log()
+                continue
+        else:
+            extracted_files = validated_replacements(
+                response.content, best_files, allow_new_files=True,
+            )
         # R8-2: Merge with best_files to preserve supporting modules
         # (e.g., graphs.py, game.py) that the LLM didn't rewrite
-        candidate_files = dict(best_files)
+        candidate_files = dict(repair_files)
         if extracted_files:
             candidate_files.update(extracted_files)
         # If LLM returned nothing at all, candidate_files == best_files (unchanged)
@@ -772,7 +831,7 @@ def _execute_iterative_refine(
         # The LLM often returns only class/function improvements without the
         # main() entry point, causing the script to exit with no output.
         _new_main = candidate_files.get("main.py", "")
-        _old_main = best_files.get("main.py", "")
+        _old_main = repair_files.get("main.py", "")
         if (
             _new_main
             and _old_main
@@ -860,6 +919,7 @@ def _execute_iterative_refine(
                 timeout_sec=config.experiment.time_budget_sec,
             )
             selected_result = rerun
+            executed_project = stage_dir / f"refine_sandbox_v{iteration}" / "_project"
             metric_val = _find_metric(rerun.metrics, metric_key)
             # R19-1: Store stdout (capped) so PAIRED lines survive for Stage 14
             _stdout_cap = rerun.stdout[:50000] if rerun.stdout else ""
@@ -967,6 +1027,7 @@ def _execute_iterative_refine(
                         timeout_sec=config.experiment.time_budget_sec,
                     )
                     selected_result = rerun2
+                    executed_project = stage_dir / f"refine_sandbox_v{iteration}_fix" / "_project"
                     metric_val = _find_metric(rerun2.metrics, metric_key)
                     iter_record["sandbox_after_fix"] = {
                         "returncode": rerun2.returncode,
@@ -986,9 +1047,31 @@ def _execute_iterative_refine(
                 and math.isfinite(metric_val)
             )
             iter_record["selection_eligible"] = eligible
-            if not eligible:
+            if scientific_requirements:
+                check = {"eligible": False, "reason": "Candidate isolated execution failed"}
+                if selected_result.returncode == 0 and not selected_result.timed_out:
+                    check = verify_additive_execution(
+                        run_dir, stage_dir, executed_project, candidate_files,
+                        scientific_requirements, iteration=iteration,
+                    )
+                iter_record["additive_execution_check"] = check
+                iter_record["selection_eligible"] = check["eligible"]
+                # Select executed additions for the normal analysis stages.
+                # Execution is neither scientific approval nor performance improvement.
                 metric_val = None
-            if metric_val is not None:
+                iter_record["metric"] = None
+                if check["eligible"]:
+                    best_files = dict(candidate_files)
+                    best_version = f"experiment_v{iteration}/"
+                    scientific_revision_selected = True
+                    log["selection_basis"] = "executed_additive_revision_pending_analysis"
+                else:
+                    scientific_review_feedback = json.dumps(check, ensure_ascii=False)
+                    # Keep the failed draft for targeted correction without selecting it.
+                    scientific_draft_files = dict(candidate_files)
+            elif not eligible:
+                metric_val = None
+            if not scientific_requirements and metric_val is not None:
                 consecutive_no_metrics = 0
                 # R6-1: Only count toward no_improve_streak when we have real metrics
                 if _is_better(metric_val, best_metric):
@@ -1009,6 +1092,10 @@ def _execute_iterative_refine(
         _metrics_history.append(metric_val)
 
         log["iterations"].append(iter_record)
+
+        if scientific_revision_selected:
+            log["stop_reason"] = "additive_revision_ready_for_analysis"
+            break
 
         if consecutive_no_metrics >= 3:
             log["stop_reason"] = "consecutive_no_metrics"
@@ -1055,7 +1142,10 @@ def _execute_iterative_refine(
     )
     return StageResult(
         stage=Stage.ITERATIVE_REFINE,
-        status=StageStatus.DONE,
+        status=StageStatus.FAILED
+        if scientific_requirements and not scientific_revision_selected else StageStatus.DONE,
         artifacts=tuple(artifacts),
         evidence_refs=tuple(f"stage-13/{a}" for a in artifacts),
+        error=("Requested scientific corrections remain unresolved: " + scientific_review_feedback)
+        if scientific_requirements and not scientific_revision_selected else None,
     )

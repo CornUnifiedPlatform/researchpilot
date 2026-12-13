@@ -10,6 +10,38 @@ import { api } from "../api/client";
 import type { PublicConfig, RunSnapshot, WorkflowCatalog } from "../api/types";
 import { parseSettings, SettingsFields, settingsValues } from "./SettingsFields";
 
+interface PresetTopic {
+  label: string;
+  topic: string;
+  dataset: string;
+  language: "en" | "zh";
+  reviewStages: string[];
+}
+
+const PRESET_TOPICS: PresetTopic[] = [
+  {
+    label: "异常值回归对比",
+    topic: "Compare Huber regression, ordinary least squares, and ridge regression under Gaussian and heavy-tailed noise with 0%, 5%, and 15% response contamination across multiple seeds.",
+    dataset: "auto",
+    language: "en",
+    reviewStages: ["hypothesis_gen", "experiment_design", "paper_draft"],
+  },
+  {
+    label: "Wine 缺失值分类",
+    topic: "评估 Wine 数据集在不同随机缺失比例（0%、10%、20%）下，逻辑回归与随机森林的分类准确率与稳定性差异。",
+    dataset: "wine",
+    language: "zh",
+    reviewStages: ["experiment_design", "paper_draft"],
+  },
+  {
+    label: "Digits 降维分类",
+    topic: "比较主成分分析（PCA）不同保留维度对 Digits 手写数字识别任务中线性分类器与核方法精度及耗时的影响。",
+    dataset: "digits",
+    language: "zh",
+    reviewStages: ["experiment_design", "paper_draft"],
+  },
+];
+
 export function NewTaskDialog({ config, catalog, onClose, onCreated }: {
   config: PublicConfig;
   catalog: WorkflowCatalog | null;
@@ -32,6 +64,14 @@ export function NewTaskDialog({ config, catalog, onClose, onCreated }: {
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const close = () => { if (!lock.current) onClose(); };
+  const applyPreset = (preset: PresetTopic) => {
+    setTopic(preset.topic);
+    const hasDataset = config.datasets.some((item) => item.id === preset.dataset);
+    setDataset(hasDataset ? preset.dataset : (config.datasets.find((item) => item.id !== "upload")?.id ?? "auto"));
+    setLanguage(preset.language);
+    setValues((current) => ({ ...current, mode: "auto", review_stages: preset.reviewStages }));
+    setError(null);
+  };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (lock.current) return;
@@ -81,8 +121,26 @@ export function NewTaskDialog({ config, catalog, onClose, onCreated }: {
         <div className="dialog-body min-h-0 space-y-8 overflow-y-auto overscroll-contain px-6 py-6">
           <fieldset disabled={busy} className="task-info-fields min-w-0 space-y-5">
             <div className="space-y-2">
-              <Label htmlFor="topic-input">研究主题</Label>
-              <Textarea id="topic-input" ref={topicInput} rows={3} minLength={8} maxLength={600} required value={topic} onChange={(event) => setTopic(event.target.value)} disabled={busy} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label htmlFor="topic-input">研究主题</Label>
+                <div className="flex flex-wrap items-center gap-1.5" aria-label="预设示例课题">
+                  <span className="text-xs text-muted-foreground">快速填入示例：</span>
+                  {PRESET_TOPICS.map((preset) => (
+                    <Button
+                      key={preset.label}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs font-normal"
+                      onClick={() => applyPreset(preset)}
+                      disabled={busy}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <Textarea id="topic-input" ref={topicInput} rows={3} minLength={8} maxLength={600} required placeholder="输入想要研究的科学或工程问题，或点击上方示例快速体验" value={topic} onChange={(event) => setTopic(event.target.value)} disabled={busy} />
             </div>
             <div className="form-grid grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">

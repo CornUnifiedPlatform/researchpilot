@@ -90,19 +90,22 @@ class GeneratedExecutionService:
         self.memory_mb = int(getattr(settings, "execution_memory_mb", 2048))
         self.cpus = float(getattr(settings, "execution_cpus", 2.0))
         self.pids = int(getattr(settings, "execution_pids", 128))
-        self.output_bytes = int(getattr(settings, "execution_output_mb", 256)) * 1024 * 1024
-        self.max_output = int(getattr(settings, "execution_max_output_chars", 65_536))
+        self.output_bytes = int(getattr(settings, "execution_output_mb", 1024)) * 1024 * 1024
+        self.max_output = int(getattr(settings, "execution_max_output_chars", 16 * 1024 * 1024))
         if (
             self.timeout < 1
             or self.memory_mb < 128
             or not 0 < self.cpus <= 64
             or not 16 <= self.pids <= 4096
             or self.output_bytes < 1024 * 1024
-            or not 1024 <= self.max_output <= 1024 * 1024
+            or self.max_output < 1024
         ):
             raise ValueError("Invalid generated execution limits")
 
-    def _limits(self, *, lifetime_process: bool = False) -> list[str]:
+    def _limits(
+        self, *, lifetime_process: bool = False, timeout: float | None = None
+    ) -> list[str]:
+        cpu_seconds = math.ceil(self.timeout if timeout is None else timeout)
         return [
             "--network=none",
             "--read-only",
@@ -117,7 +120,7 @@ class GeneratedExecutionService:
             "--ulimit=nofile=256:256",
             "--ulimit=core=0:0",
             f"--ulimit=fsize={self.output_bytes}:{self.output_bytes}",
-            f"--ulimit=cpu={self.timeout}:{self.timeout + 1}",
+            f"--ulimit=cpu={cpu_seconds}:{cpu_seconds + 1}",
             "--ipc=none",
             "--log-driver=none",
             f"--tmpfs=/work:rw,nosuid,nodev,noexec,size={self.output_bytes},mode=1777",
@@ -401,7 +404,7 @@ class GeneratedExecutionService:
             raise IsolationError(
                 "invalid_execution_request", "Timeout must be finite and positive."
             )
-        return min(float(value), self.timeout)
+        return float(value)
 
     async def _execute(
         self,
@@ -417,6 +420,7 @@ class GeneratedExecutionService:
                 "stdout": "",
                 "stderr": "Cancelled before execution.",
                 "elapsed_seconds": 0.0,
+                "timeout_seconds": timeout,
                 "timed_out": False,
                 "cancelled": True,
                 "artifacts": [],
@@ -453,7 +457,7 @@ class GeneratedExecutionService:
                         "--pull=never",
                         "--name",
                         name,
-                        *self._limits(lifetime_process=True),
+                        *self._limits(lifetime_process=True, timeout=timeout),
                         *env_args,
                         "--mount",
                         f"type=bind,src={inputs},dst=/input,readonly,bind-propagation=rprivate",
@@ -482,7 +486,7 @@ class GeneratedExecutionService:
                 )
                 if prepared["returncode"] != 0:
                     if prepared["cancelled"]:
-                        return {**prepared, "artifacts": []}
+                        return {**prepared, "timeout_seconds": timeout, "artifacts": []}
                     raise IsolationError(
                         "execution_prepare_failed",
                         "Cannot stage isolated inputs: " + prepared["stderr"][:500],
@@ -492,7 +496,24 @@ class GeneratedExecutionService:
                     timeout=timeout,
                     cancelled=cancelled,
                 )
+                result["timeout_seconds"] = timeout
                 result["artifacts"] = []
+                if result.get("output_limit_exceeded"):
+                    result["failure_code"] = "execution_log_limit"
+                    result["failure_message"] = (
+                        f"实验日志超过当前捕获容量（{self.max_output} 字节）。"
+                        "请增加 RESEARCHPILOT_EXECUTION_LOG_BYTES 后重试原代码；"
+                        "本次进程被中断，不能用作成功执行证据。"
+                    )
+                if result["returncode"] and "[Errno 28] No space left on device" in result.get(
+                    "stderr", ""
+                ):
+                    result["failure_code"] = "execution_workspace_full"
+                    result["failure_message"] = (
+                        f"隔离工作目录空间不足（当前 {self.output_bytes // (1024 * 1024)} MB）。"
+                        "请增加 RESEARCHPILOT_EXECUTION_OUTPUT_MB 后重试原代码；"
+                        "本次输出不完整，不能用作研究结果。"
+                    )
                 output_manifest: dict[str, str] = {}
                 # Stop orphaned children before snapshotting the tmpfs. docker cp
                 # reads the rootfs and cannot collect these ephemeral mount contents.
@@ -535,6 +556,7 @@ class GeneratedExecutionService:
                     "memory_mb": self.memory_mb,
                     "pids_limit": self.pids,
                     "workspace_limit_bytes": self.output_bytes,
+                    "log_limit_bytes": self.max_output,
                     "input_sha256": input_manifest,
                     "output_sha256": output_manifest,
                 }

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -67,10 +68,29 @@ def measured_dependencies(tmp_path, metrics=None, *, root=None):
 
 
 @pytest.mark.asyncio
-async def test_real_stage_process_calls_only_parent_model_and_returns_artifacts(tmp_path):
+async def test_real_stage_process_calls_only_parent_model_and_returns_artifacts(
+    tmp_path, monkeypatch
+):
+    from researchpilot.integrations.autoresearchclaw import adapter
+
+    elapsed = 0
+    loop = asyncio.get_running_loop()
+
+    class Clock:
+        def time(self):
+            return elapsed
+
+        def __getattr__(self, name):
+            return getattr(loop, name)
+
+    async_api = SimpleNamespace(**vars(asyncio))
+    async_api.get_running_loop = Clock
+    monkeypatch.setattr(adapter, "asyncio", async_api)
     calls = []
 
     async def request(operation, payload):
+        nonlocal elapsed
+        elapsed += 8000  # A role may outlast the former implicit two-hour stage cap.
         calls.append((operation, payload))
         if payload.get("json_mode"):
             return {
@@ -157,8 +177,14 @@ async def test_only_selected_hash_bound_dependency_files_materialize(tmp_path, m
 
 
 @pytest.mark.asyncio
-async def test_experiment_stage_uses_parent_execution_and_finite_measured_results(tmp_path):
+@pytest.mark.parametrize("operation_timeout", [None, 6000])
+async def test_experiment_stage_uses_parent_execution_and_finite_measured_results(
+    tmp_path, operation_timeout
+):
     ctx = context(tmp_path, "experiment_run")
+    ctx["budgets"]["cpu_seconds"] = 28_800_000
+    if operation_timeout is not None:
+        ctx["options"]["experiment_timeout_seconds"] = operation_timeout
     ctx["inputs"] = [
         dependency(tmp_path, "code_generation", "experiment/main.py", 'print("error: 0.25")\n'),
         dependency(
@@ -170,6 +196,7 @@ async def test_experiment_stage_uses_parent_execution_and_finite_measured_result
     async def request(operation, payload):
         calls.append(operation)
         assert operation == "execute"
+        assert payload["timeout_seconds"] == (operation_timeout or 28_800_000)
         project = Path(payload["project_dir"])
         assert payload["entry_point"] == "_researchpilot_execute.py"
         assert payload["args"] == ["main.py"]
@@ -353,6 +380,142 @@ async def test_refinement_regression_preserves_measured_baseline_code_and_metric
     assert "model" in operations and "execute" in operations
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", [
+    "executed", "changed_measurements", "invalid_then_executed", "recovered_executed",
+])
+async def test_requested_factorial_audit_uses_execution_then_normal_analysis(tmp_path, outcome):
+    """Exercise real worker IPC, saved receipts and selection, without a global score."""
+    eligible = outcome != "changed_measurements"
+    baseline_code = "import numpy as np\nnp.random.seed(42)\nprint('baseline')\n"
+    candidate_code = "from audit import verify\n" + baseline_code.replace("baseline", "audited")
+    audit_code = "def verify():\n    return {'seed_blocks': 2}\n"
+    baseline = {
+        "configuration": {"seeds": [0, 1]},
+        "metric_records": [{"seed_id": 0, "rmse": 0.5}, {"seed_id": 1, "rmse": 0.75}],
+        "analyses": {"h3": {"decision": "inconclusive"}},
+    }
+    metrics = {"condition=a/rmse": 0.5, "condition=b/rmse": 0.75}
+    execution = json.dumps({"returncode": 0, "stdout": "", "metrics": metrics})
+    project = "stage-12/runs/sandbox/_project"
+    result_text = json.dumps(baseline)
+    selection = {
+        "selected_project": project, "execution_id": "baseline",
+        "metrics": metrics,
+        "execution_receipt": "stage-12/runs/sandbox/execution-001.json",
+        "execution_receipt_sha256": hashlib.sha256(execution.encode()).hexdigest(),
+        "project_hashes": {
+            "main.py": hashlib.sha256(baseline_code.encode()).hexdigest(),
+            "artifacts/results.json": hashlib.sha256(result_text.encode()).hexdigest(),
+        },
+    }
+    ctx = context(tmp_path, "iterative_refine")
+    ctx["options"] = {"max_refine_iterations": 2 if outcome == "invalid_then_executed" else 1}
+    ctx["routing_feedback"] = [{
+        "origin_stage": "research_decision", "restart_from": "iterative_refine",
+        "status": "active", "instruction": "Add seed-block uncertainty audit.",
+    }]
+    ctx["inputs"] = [
+        dependency(tmp_path, "code_generation", "experiment/main.py", baseline_code),
+        dependency(tmp_path, "experiment_design", "exp_plan.yaml",
+                   "primary_metric: rmse\nmetric_direction: minimize\nseeds: [0, 1]\n"),
+        dependency(tmp_path, "experiment_run", "runs/sandbox/_project/main.py", baseline_code),
+        dependency(tmp_path, "experiment_run", "runs/sandbox/_project/artifacts/results.json",
+                   result_text),
+        dependency(tmp_path, "experiment_run", "runs/sandbox/execution-001.json", execution),
+        dependency(tmp_path, "experiment_run", "runs/run-1.json",
+                   json.dumps({"status": "completed", "metrics": metrics})),
+        dependency(tmp_path, "experiment_run", "selection_receipt.json", json.dumps(selection)),
+    ]
+    if outcome.startswith("recovered_"):
+        saved = tmp_path / "failed-refinement-receipts.jsonl"
+        reply = (
+            f"```filename:audit.py\n{audit_code}```\n"
+            f"```filename:main.py\n{candidate_code}```"
+        )
+        saved.write_text("\n".join(json.dumps({
+            "operation": "model", "result": {"content": content, "finish_reason": "stop"},
+        }) for content in [reply, "Rejected incomplete retry"]) + "\n")
+        recovery = {
+            "path": str(saved), "sha256": hashlib.sha256(saved.read_bytes()).hexdigest(),
+            "source_execution_id": "failed-source-attempt",
+        }
+        ctx["refinement_recovery"] = recovery
+        ctx["options"]["refinement_resume"] = {
+            "response_file": "stage-13/recovered-response.jsonl",
+            "source_execution_id": recovery["source_execution_id"], "sha256": recovery["sha256"],
+        }
+    generated_count = 0
+    executed_count = 0
+
+    async def request(operation, payload):
+        nonlocal generated_count, executed_count
+        if operation == "model":
+            assert "Review a requested additive scientific audit" not in payload.get("system", "")
+            assert "additive scientific audit" in payload["messages"][0]["content"]
+            generated_count += 1
+            if outcome == "invalid_then_executed":
+                if generated_count == 1:
+                    return {
+                        "model": "fixture", "content": "```filename:audit.py\ndef invalid(:\n```",
+                    }
+                assert "syntax error in audit.py" in payload["messages"][0]["content"]
+            return {"model": "fixture", "content": (
+                f"```filename:audit.py\n{audit_code}```\n"
+                f"```filename:main.py\n{candidate_code}```"
+            )}
+        assert operation == "execute"
+        executed_count += 1
+        generated = Path(payload["project_dir"])
+        assert (generated / "audit.py").read_text() == audit_code
+        assert "from audit import verify" in (generated / "main.py").read_text()
+        inputs = {str(p.relative_to(generated)): hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in generated.rglob("*") if p.is_file()}
+        candidate = json.loads(result_text)
+        candidate["analyses"]["seed_block_audit"] = {"blocks": 2, "lower": 0.5, "upper": 0.75}
+        if outcome == "changed_measurements":
+            candidate["metric_records"][0]["rmse"] = 0.01
+        (generated / "artifacts").mkdir()
+        (generated / "artifacts/results.json").write_text(json.dumps(candidate))
+        outputs = {str(p.relative_to(generated)): hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in generated.rglob("*") if p.is_file()}
+        return {
+            "returncode": 0, "stdout": "", "metrics": metrics, "elapsed_seconds": 1.0,
+            "timed_out": False, "provenance": {
+                "runtime": "docker", "network": "none", "input_sha256": inputs,
+                "output_sha256": outputs,
+            },
+        }
+
+    if eligible:
+        await AutoResearchClawAdapter().run_stage(ctx, request, lambda: False)
+    else:
+        with pytest.raises(CoreStageError, match="scientific corrections remain unresolved"):
+            await AutoResearchClawAdapter().run_stage(ctx, request, lambda: False)
+    root = Path(ctx["workspace"])
+    log = json.loads((root / "stage-13/refinement_log.json").read_text())
+    assert executed_count == 1
+    if outcome.startswith("recovered_"):
+        assert generated_count == 0
+        recovery = json.loads((root / "stage-13/refinement-recovery.json").read_text())
+        assert recovery["receipt_index"] == 0
+        assert recovery["requires_fresh_execution_and_review"] is True
+        assert recovery["source_execution_id"] == "failed-source-attempt"
+    assert log["baseline_metric"] is None and log["best_metric"] is None
+    if eligible:
+        assert log["selection_basis"] == "executed_additive_revision_pending_analysis"
+        selected = json.loads((root / "stage-13/selection_receipt.json").read_text())
+        version = 2 if outcome == "invalid_then_executed" else 1
+        assert selected["selected_project"] == f"stage-13/refine_sandbox_v{version}/_project"
+        assert selected["metrics"] == metrics
+        assert selected["execution_id"] == ctx["execution_id"]
+        assert selected["additive_refinement"]["review_status"] == "pending_analysis"
+        assert "approved" not in selected["additive_refinement"]
+        assert generated_count == (0 if outcome.startswith("recovered_") else version)
+    else:
+        assert not (root / "stage-13/selection_receipt.json").exists()
+
+
 def test_code_agent_execution_fix_performs_repair_and_rejects_exhaustion(tmp_path, monkeypatch):
     from researchclaw.pipeline.code_agent import CodeAgent, CodeAgentConfig, _SimpleResult
     from researchclaw.prompts import PromptManager
@@ -380,6 +543,102 @@ def test_code_agent_execution_fix_performs_repair_and_rejects_exhaustion(tmp_pat
     monkeypatch.setattr(agent, "_fix_runtime_error", lambda files, result: files)
     with pytest.raises(RuntimeError, match="exhausted"):
         agent._exec_fix_loop({"main.py": "still-broken"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome, explicit_timeout", [
+        ("success", None), ("timeout", None), ("cancelled", 300), ("workspace_full", None),
+        ("log_limit", None),
+    ]
+)
+async def test_code_validation_duration_and_interruption_cross_real_worker_boundary(
+    tmp_path, outcome, explicit_timeout
+):
+    ctx = context(tmp_path, "code_generation")
+    ctx["topic"] = "Compare linear regression predictions on synthetic CPU data"
+    ctx["budgets"]["cpu_seconds"] = 28_800_000
+    if explicit_timeout is not None:
+        ctx["options"]["experiment_timeout_seconds"] = explicit_timeout
+    ctx["inputs"] = [dependency(
+        tmp_path, "experiment_design", "exp_plan.yaml",
+        "primary_metric: estimation_mse\nseeds: [0, 1, 2]\n",
+    )]
+    program = (
+        "import numpy as np\n"
+        "def main():\n values = np.arange(10)\n"
+        " print('estimation_mse:', float(np.mean(values)))\n"
+        "if __name__ == '__main__':\n main()\n"
+    )
+    operations = []
+
+    async def request(operation, payload):
+        operations.append(operation)
+        if operation == "model":
+            messages = "\n".join(str(item.get("content", "")) for item in payload["messages"])
+            if "CURRENT EXECUTION EVIDENCE" in messages:
+                assert '"status": "verified"' in messages
+                assert '"valid_json": true' in messages
+                return {
+                    "content": '{"aligned": true, "reason": "Controlled fixture review"}',
+                    "model": "fixture",
+                }
+            # Invalid blueprint deliberately exercises the real single-shot
+            # generation branch; the final scientific review above has a verdict.
+            return {"content": f"```filename:main.py\n{program}```", "model": "fixture"}
+        assert operation == "execute"
+        assert payload["timeout_seconds"] == (explicit_timeout or 28_800_000)
+        project = Path(payload["project_dir"])
+        assert (project / "main.py").read_text() == program.rstrip()
+        inputs = {
+            path.relative_to(project).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in project.rglob("*") if path.is_file()
+        }
+        if outcome == "success":
+            (project / "results.json").write_text(
+                '{"run_status":"complete","estimation_mse":4.5}'
+            )
+        outputs = {
+            path.relative_to(project).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in project.rglob("*") if path.is_file()
+        }
+        return {
+            "returncode": 0 if outcome == "success" else -9,
+            "stdout": "estimation_mse: 4.5\nCompleted seed 12",
+            "stderr": "",
+            "elapsed_seconds": 180.5,
+            "timeout_seconds": payload["timeout_seconds"] if outcome == "success" else 180,
+            "timed_out": outcome == "timeout",
+            "cancelled": outcome == "cancelled",
+            **({"failure_code": f"execution_{outcome}",
+                "failure_message": "执行容量不足；请增加容量后重试原代码。"}
+               if outcome in {"workspace_full", "log_limit"} else {}),
+            "provenance": {
+                "runtime": "docker", "input_sha256": inputs, "output_sha256": outputs,
+            },
+        }
+
+    if outcome == "success":
+        result = await AutoResearchClawAdapter().run_stage(ctx, request, lambda: False)
+        assert result["checks"][0]["status"] == "passed"
+        assert operations.count("execute") == 2  # Initial and post-review validation.
+    else:
+        with pytest.raises(CoreStageError) as raised:
+            await AutoResearchClawAdapter().run_stage(ctx, request, lambda: False)
+        if outcome in {"workspace_full", "log_limit"}:
+            assert raised.value.code == f"execution_{outcome}"
+            assert "容量不足" in str(raised.value)
+            assert operations.count("execute") == 1 and operations[-1] == "execute"
+            receipt = Path(ctx["workspace"]) / "stage-10/agent_sandbox/execution-001.json"
+            assert json.loads(receipt.read_text())["failure_code"] == f"execution_{outcome}"
+            return
+        assert raised.value.code == f"code_validation_{outcome}"
+        assert "180.5" in str(raised.value) and "Completed seed 12" in str(raised.value)
+        assert operations.count("execute") == 1 and operations[-1] == "execute"
+        if outcome == "timeout":
+            assert "分配时限为 180 秒" in str(raised.value)
+        evidence = Path(ctx["workspace"]) / "stage-10/agent_sandbox/execution-001.json"
+        assert json.loads(evidence.read_text())[outcome if outcome == "cancelled" else "timed_out"]
 
 
 def test_empty_literature_cannot_be_replaced_with_generated_or_seed_sources(tmp_path, monkeypatch):
@@ -814,8 +1073,13 @@ def test_publication_stage_preserves_roles_and_verifies_exact_candidate(
         },
         "metrics": {"baseline/mse": 0.125},
     }
+    execution = project.parent / "execution-001.json"
+    execution.write_text(json.dumps({"returncode": 0, "metrics": receipt["metrics"]}))
+    receipt.update(
+        execution_receipt=str(execution.relative_to(root)),
+        execution_receipt_sha256=hashlib.sha256(execution.read_bytes()).hexdigest(),
+    )
     (root / "stage-12/selection_receipt.json").write_text(json.dumps(receipt))
-    (project.parent / "execution-001.json").write_text('{"returncode": 0}')
     manuscript = root / "stage-19/paper_revised.md"
     manuscript.write_text("# Reviewed manuscript")
     sources = root / "stage-04/source_registry.json"
@@ -991,20 +1255,29 @@ def test_code_generation_runs_real_blueprint_sequential_validation_and_review(
             )
 
     executions = []
+    receipts = []
 
     def request(operation, payload):
         assert operation == "execute"
         executed = Path(payload["project_dir"])
         assert (executed / "helpers.py").is_file()
         executions.append(payload)
-        return {
+        manifest = {str(p.relative_to(executed)): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in executed.rglob("*") if p.is_file()}
+        result = {
             "returncode": 0,
             "stdout": "variance: 0.9",
             "metrics": {"variance": 0.9},
             "elapsed_seconds": 1,
+            "provenance": {"runtime": "docker", "input_sha256": manifest,
+                           "output_sha256": manifest},
         }
+        receipts.append({"operation": operation, "payload": payload, "result": result})
+        return result
 
-    monkeypatch.setattr(ports, "_runtime", SimpleNamespace(context=ctx, request=request))
+    monkeypatch.setattr(
+        ports, "_runtime", SimpleNamespace(context=ctx, request=request, receipts=receipts)
+    )
     result = _execute_code_generation(stage, root, _config(ctx), AdapterBundle(), llm=Model())
     assert result.status == StageStatus.DONE
     assert len(calls) == 5
@@ -1162,9 +1435,20 @@ def test_evidence_audit_requires_real_measurement_ids_and_returns_repair_feedbac
     for number in (4, 12, 18, 19, 20):
         (tmp_path / f"stage-{number:02d}").mkdir()
     (tmp_path / "stage-04/source_registry.json").write_text('{"sources": []}')
-    (tmp_path / "stage-12/selection_receipt.json").write_text(
-        '{"metrics": {"baseline/mse": 0.125}, "execution_id": "actual-execution"}'
-    )
+    project = tmp_path / "stage-12/sandbox/_project"
+    project.mkdir(parents=True)
+    (project / "main.py").write_text("print('condition=baseline mse: 0.125')")
+    execution = project.parent / "execution-001.json"
+    execution.write_text('{"returncode": 0, "metrics": {"baseline/mse": 0.125}}')
+    (tmp_path / "stage-12/selection_receipt.json").write_text(json.dumps({
+        "metrics": {"baseline/mse": 0.125}, "execution_id": "actual-execution",
+        "selected_project": str(project.relative_to(tmp_path)),
+        "project_hashes": {
+            "main.py": hashlib.sha256((project / "main.py").read_bytes()).hexdigest(),
+        },
+        "execution_receipt": str(execution.relative_to(tmp_path)),
+        "execution_receipt_sha256": hashlib.sha256(execution.read_bytes()).hexdigest(),
+    }))
     (tmp_path / "stage-18/reviews.md").write_text("Explain matched seed uncertainty.")
     manuscript = tmp_path / "stage-19/paper_revised.md"
     manuscript.write_text("# Results\nThe baseline MSE was 0.125.")
@@ -1178,6 +1462,7 @@ def test_evidence_audit_requires_real_measurement_ids_and_returns_repair_feedbac
                 content=json.dumps(
                     {
                         "passed": True,
+                        "score_1_to_10": 8,
                         "unresolved_major_issues": [],
                         "citation_claims": [],
                         "evidence_checks": [

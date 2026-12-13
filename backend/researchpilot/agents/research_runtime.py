@@ -79,6 +79,28 @@ class ResearchWorkflowEngine:
             "budgets": remaining(),
             "options": {"max_research_loops": settings.max_research_loops},
         }
+        if recovery := attempt.get("analysis_recovery"):
+            context["analysis_recovery"] = recovery
+        if recovery := attempt.get("code_recovery"):
+            context["code_recovery"] = recovery
+            context["options"]["code_generation_resume"] = {
+                "project_dir": "stage-10/recovered-code",
+                "source_execution_id": recovery["source_execution_id"],
+                "input_sha256": {
+                    item["relative_path"]: item["sha256"] for item in recovery["files"]
+                },
+            }
+        if recovery := attempt.get("refinement_recovery"):
+            context["refinement_recovery"] = recovery
+            context["options"]["refinement_resume"] = {
+                "response_file": "stage-13/recovered-response.jsonl",
+                "source_execution_id": recovery["source_execution_id"],
+                "sha256": recovery["sha256"],
+            }
+            if recovery.get("expected_source_sha256"):
+                context["options"]["refinement_resume"]["expected_source_sha256"] = (
+                    recovery["expected_source_sha256"]
+                )
         if snapshot.dataset.startswith("upload:"):
             upload = store.get_upload(snapshot.dataset[7:])
             if not upload:
@@ -99,7 +121,7 @@ class ResearchWorkflowEngine:
                 )
             bounded = dict(payload)
             bounded["timeout_seconds"] = min(
-                float(payload.get("timeout_seconds", settings.execution_timeout_seconds)), budget
+                float(payload.get("timeout_seconds", budget)), budget
             )
             runner = isolation.compile_latex if compile_document else isolation.run_project
             started = time.monotonic()

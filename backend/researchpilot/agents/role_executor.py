@@ -292,7 +292,17 @@ async def _account_failure(
     try:
         scope.executor.store.finish_model_call(scope.executor.snapshot.id, call_id, tokens=None)
         scope.failures[call_id] = detail
-        if scope.executor._is_timeout(error) or scope.executor._is_timeout(error_message):
+        if any(marker in detail.lower() for marker in (
+            "exceeds the context window", "context_length_exceeded",
+            "maximum context length", "string too long",
+        )):
+            scope.error = ServiceError(
+                "model_context_exceeded",
+                "提交给模型的单次输入超过了供应商容量，需要拆分证据后重试。"
+                "这与任务的累计预算和等待时间无关。供应商信息：" + detail,
+                502, True,
+            )
+        elif scope.executor._is_timeout(error) or scope.executor._is_timeout(error_message):
             scope.error = scope.executor._timeout_error(scope, origin="model_transport")
         scope.executor._event(
             "model_request_failed",
@@ -444,6 +454,7 @@ class SwarmflowRoleExecutor:
                                 "call_budget_exhausted",
                                 "token_budget_exhausted",
                                 "stale_model_request",
+                                "model_context_exceeded",
                             }
                         )
                         or not retryable

@@ -19,8 +19,12 @@ import yaml
 
 from researchclaw import config as cfg
 from researchclaw.adapters import AdapterBundle
+from researchclaw.experiment.evidence import project_model_results
 from researchclaw.experiment.sandbox import execution_metrics
-from researchclaw.experiment.selection import reviewed_figures
+from researchclaw.experiment.selection import (
+    reviewed_figures,
+    selected_experiment,
+)
 from researchclaw.llm.client import LLMClient
 from researchclaw.literature.context import prompt_paper
 from researchclaw.pipeline.contracts import CONTRACTS
@@ -84,7 +88,7 @@ def _config(context: dict):
             budgets.get("experiment_seconds", budgets.get("cpu_seconds", 3600)),
         )
     )
-    seconds = max(1, min(int(options.get("experiment_timeout_seconds", 300)), cpu_left))
+    seconds = max(1, min(int(options.get("experiment_timeout_seconds", cpu_left)), cpu_left))
     config = cfg.RCConfig(
         project=cfg.ProjectConfig(name="ResearchPilot"),
         research=cfg.ResearchConfig(
@@ -111,14 +115,24 @@ def _config(context: dict):
             max_iterations=max(1, min(2, int(options.get("max_refine_iterations", 2)))),
             max_refine_duration_sec=seconds * 2,
             code_agent=cfg.CodeAgentConfig(
-                hard_validation_max_repairs=2, exec_fix_max_iterations=2, review_max_rounds=1
+                hard_validation_max_repairs=2,
+                exec_fix_max_iterations=2,
+                # Validation runs the complete approved program, not a shorter
+                # smoke test. All full-program executions share its allocation.
+                exec_fix_timeout_sec=seconds,
+                tree_search_eval_timeout_sec=seconds,
+                review_max_rounds=1,
             ),
             opencode=cfg.OpenCodeConfig(enabled=False),
             benchmark_agent=cfg.BenchmarkAgentConfig(
                 enable_hf_search=False, enable_web_search=False, max_iterations=1
             ),
             figure_agent=cfg.FigureAgentConfig(
-                min_figures=2, max_figures=4, max_iterations=2, nano_banana_enabled=False
+                min_figures=2,
+                max_figures=4,
+                max_iterations=2,
+                render_timeout_sec=seconds,
+                nano_banana_enabled=False,
             ),
             docker=cfg.DockerSandboxConfig(network_policy="none", gpu_enabled=False),
         ),
@@ -321,6 +335,21 @@ def _execution_receipt(root: Path, stage_dir: Path, stage: Stage) -> None:
             if version.startswith("experiment_v")
             else base.get("execution_id"),
         }
+        if version.startswith("experiment_v"):
+            if record.get("additive_execution_check"):
+                receipt["additive_refinement"] = record["additive_execution_check"]
+            review = record.get("scientific_revision_review", {})
+            if review.get("review_scope_manifest"):
+                if review.get("approved") is not True:
+                    raise ValueError("Incomplete scientific review cannot select an audited result")
+                prefix = stage_dir / f"scientific-refinement-{iteration:03d}"
+                receipt["scientific_audit_review"] = {
+                    kind: {"path": str(path.relative_to(root)), "sha256": _hash(path)}
+                    for kind, path in {
+                        "manifest": Path(str(prefix) + "-scopes.json"),
+                        "verdict": Path(str(prefix) + "-verdict.json"),
+                    }.items()
+                }
     execution_files = sorted(selected.parent.glob("execution-*.json"))
     if not execution_files:
         raise ValueError("Selected experiment lacks a parent execution receipt")
@@ -363,6 +392,17 @@ def _evidence(root: Path) -> dict:
     selected = _read_json(root / "stage-13" / "selection_receipt.json") or _read_json(
         root / "stage-12" / "selection_receipt.json"
     )
+    experiment = selected_experiment(root)
+    structured = experiment.get("structured_results")
+    if structured:
+        # Complete canonical outcome tables already contain every measurement.
+        # Repeating thousands of stdout condition keys in experiment AND selection
+        # can exceed the provider context even after audit records are partitioned.
+        experiment = {key: value for key, value in experiment.items()
+                      if key not in {"metrics", "stdout", "stderr"}}
+        structured = project_model_results(structured, experiment["structured_result_artifact"])
+        experiment["structured_results"] = structured
+        selected = {key: value for key, value in selected.items() if key != "metrics"}
     evidence = {
         "core_provenance": {
             path.parent.name: {
@@ -370,7 +410,7 @@ def _evidence(root: Path) -> dict:
             }
             for path in sorted(root.glob("stage-*/core-provenance.json"))
         },
-        "measurements": _measurements(root),
+        "experiment": experiment,
         "selection": selected,
         "files": {},
         "sources": _source_context(root),
@@ -378,9 +418,7 @@ def _evidence(root: Path) -> dict:
     # Complete relevant scientific artifacts, not truncated serialized strings.
     for stage_num, patterns in {
         9: ["exp_plan.yaml"],
-        12: ["runs/run-*.json", "runs/results.json"],
-        13: ["refinement_log.json"],
-        14: ["experiment_summary.json", "analysis.md"],
+        14: ["analysis.md"],
         18: ["reviews.md"],
     }.items():
         for pattern in patterns:
@@ -390,44 +428,69 @@ def _evidence(root: Path) -> dict:
                         "sha256": _hash(file),
                         "content": file.read_text(encoding="utf-8"),
                     }
+    if structured:
+        evidence["measurement_index"] = {
+            "source": experiment["structured_result_artifact"],
+            "encoding": structured.get("measurement_id_encoding", "")
+            if isinstance(structured, dict) else "IDs are m followed by the original JSON pointer",
+            "scope": "The complete measurement index remains in the canonical artifact. "
+            "The model sees aggregate analyses and descriptive condition summaries; "
+            "parameters, seed IDs, counts and nulls are not measurement claims.",
+        }
+    else:
+        evidence["measurements"] = _measurements(root)
+    for file in sorted((root / "stage-14").glob("publication-*")):
+        if file.is_file():
+            evidence["files"][str(file.relative_to(root))] = {
+                "sha256": _hash(file), "content": file.read_text(encoding="utf-8"),
+                "packaged_path": "data/" + file.name,
+                "scope": "Post-execution reporting; original experiment records remain unchanged.",
+            }
+    statistics = root / "stage-20/manuscript-statistics.json"
+    if statistics.is_file():
+        evidence["files"][str(statistics.relative_to(root))] = {
+            "sha256": _hash(statistics), "content": statistics.read_text(),
+        }
     if selected:
         project = root / selected["selected_project"]
         for file in sorted(project.rglob("*")):
-            if file.is_file() and file.suffix in {".py", ".json", ".csv", ".yaml", ".txt"}:
-                evidence["files"][str(file.relative_to(root))] = {
-                    "sha256": _hash(file),
-                    "content": file.read_text(encoding="utf-8"),
-                }
+            if not file.is_file() or file.suffix not in {
+                ".py", ".json", ".csv", ".yaml", ".txt", ".md"
+            }:
+                continue
+            record = {"sha256": _hash(file)}
+            if structured and file.suffix in {".json", ".csv"} and file.name not in {
+                "researchpilot-environment.json", "package_manifest.json"
+            }:
+                record.update(
+                    content_in="experiment.structured_results",
+                    scope="Original file retained in the selected executed project and export",
+                )
+            else:
+                record["content"] = file.read_text(encoding="utf-8")
+            evidence["files"][str(file.relative_to(root))] = record
     return evidence
 
 
 def _measurements(root: Path) -> list[dict]:
-    receipt = _read_json(root / "stage-13" / "selection_receipt.json") or _read_json(
-        root / "stage-12" / "selection_receipt.json", {}
-    )
-    measurements = []
-    for index, (key, value) in enumerate(sorted(receipt.get("metrics", {}).items()), 1):
-        if (
-            not isinstance(value, (float, int))
-            or isinstance(value, bool)
-            or not math.isfinite(value)
-        ):
-            continue
-        parts = key.split("/")
-        measurements.append(
-            {
-                "id": f"m{index:05d}",
-                "metric": parts[-1],
-                "value": value,
-                "unit": "as_defined_in_protocol",
-                "condition": parts[0] if len(parts) > 1 else "aggregate",
-                "execution_id": receipt.get("execution_id", receipt.get("selected_project")),
-                "source": {
-                    "path": "data/measurements-raw.json",
-                    "pointer": "/metrics/" + key.replace("~", "~0").replace("/", "~1"),
-                },
-            }
-        )
+    selected = selected_experiment(root, include_measurements=True)
+    measurements = selected["measurements"]
+    supplement = root / "stage-14/publication-reporting.json"
+    if supplement.is_file():
+        from researchclaw.experiment.evidence import structured_measurements
+        selection = _read_json(root / "stage-13/selection_receipt.json") or _read_json(
+            root / "stage-12/selection_receipt.json")
+        payload = _read_json(supplement)
+        if payload.get("source_sha256") != selected["structured_result_artifact"]["sha256"]:
+            raise ValueError("Reporting supplement refers to a different selected experiment")
+        extra = structured_measurements(payload, selection["execution_id"])
+        original_ids = {m["id"] for m in measurements}
+        if any(m["id"] in original_ids for m in extra):
+            raise ValueError("Reporting supplement conflicts with original measurement identities")
+        for item in extra:
+            item["source"]["path"] = "data/publication-reporting.json"
+            item["origin"] = "post_execution_reporting"
+        measurements.extend(extra)
     return measurements
 
 
@@ -479,23 +542,45 @@ def _second_review(root: Path, stage_dir: Path, llm: LLMClient) -> None:
     )
 
 
-def _review_ledger(root: Path, stage_dir: Path, llm: LLMClient) -> None:
+def _review_ledger(root: Path, stage_dir: Path, llm: LLMClient, threshold: float = 6.0) -> None:
     manuscript = (root / "stage-19" / "paper_revised.md").read_text(encoding="utf-8")
     reviews = (root / "stage-18" / "reviews.md").read_text(encoding="utf-8")
     sources = _source_context(root)
-    response = llm.chat(
+    from researchclaw.experiment.evidence import expand_projection
+    # Keep a concrete source for supplied metadata and derived diagnostic counts.
+    # Neither is a scalar measurement in the immutable raw result file.
+    _json(stage_dir / "review-context.json", expand_projection(_evidence(root)))
+    from researchclaw.experiment.publication_evidence import review_corrections
+    response = review_corrections(root, stage_dir, llm, threshold) or llm.chat(
         [
             {
                 "role": "user",
                 "content": "Audit the complete revised manuscript against prior reviewer comments, retrieved abstracts and saved measurements. "
-                "Return JSON {passed:bool, unresolved_major_issues:[string], addressed_comments:[{comment,response_location,evidence}], "
+                "Return JSON {passed:bool, score_1_to_10:number, editorial_notes:[string], "
+                "unresolved_major_issues:[string], addressed_comments:[{comment,response_location,evidence}], "
                 "citation_claims:[{cite_key,claim,manuscript_location,support:'supported'|'unsupported'|'insufficient_text',source_excerpt}], "
                 "evidence_checks:[{claim,evidence_path,evidence_ids:[measurement_id],supported:bool,detail}]}. "
                 "Check every cited factual claim. Metadata-only sources do not establish claim support. "
                 "For each supported citation, source_excerpt must be an exact quote of at least 12 characters "
                 "from the source's supplied abstract or full_text; never paraphrase it or invent a locator. "
                 "Do not treat presence of a number anywhere as matching the condition/metric; verify meaning and units. "
-                "Every measured scientific claim must identify exact m-prefixed measurement IDs from the complete evidence. "
+                "Measured claims should identify exact m-prefixed measurement IDs. For configuration, counts, "
+                "booleans, execution status, source-code facts and reporting artifacts, use evidence_path with "
+                "an exact supplied file path and original JSON pointer where applicable; these are not numeric measurements. "
+                "Reporting supplements under stage-14/publication-* are real supplied artifacts, separate from "
+                "the immutable selected experiment. Their packaged paths are data/<filename>. Additional statistics "
+                "use m/analyses/publication_reporting/... IDs and data/publication-reporting.json, not data/results.json. "
+                "Editorial word counts and citation recency are supplied in manuscript-statistics.json; recency is "
+                "descriptive and must not force irrelevant citations. "
+                "Only actual assertions in this current manuscript belong in evidence_checks. "
+                "Do not invent a claim that an optional reviewer suggestion was implemented. "
+                "Record optional style, figure-legend and length suggestions separately as editorial_notes; "
+                "these do not block publication or require a full manuscript rewrite. "
+                "Word-count ranges are editorial targets, not scientific validity criteria; "
+                "require truthful counting-policy descriptions, not padding to meet a quota. "
+                f"Assess scientific support, explanation and honest limitations with a release threshold of {threshold}/10. "
+                "Do not fail the score threshold solely for editorial targets. "
+                "Judge the current text, not remembered earlier versions. "
                 "Required major corrections must be addressed. Return unsupported statements explicitly.\n\n"
                 "MANUSCRIPT\n"
                 + manuscript
@@ -509,7 +594,13 @@ def _review_ledger(root: Path, stage_dir: Path, llm: LLMClient) -> None:
         json_mode=True,
         max_tokens=12000,
     )
+    _validate_review_ledger(root, stage_dir, response, threshold)
+
+
+def _validate_review_ledger(root: Path, stage_dir: Path, response, threshold: float = 6.0) -> None:
+    """Validate a real saved model response separately from requesting a review."""
     ledger = json.loads(response.content)
+    _json(stage_dir / "review_ledger_response.json", ledger)
     if (
         not isinstance(ledger, dict)
         or not isinstance(ledger.get("unresolved_major_issues"), list)
@@ -520,6 +611,9 @@ def _review_ledger(root: Path, stage_dir: Path, llm: LLMClient) -> None:
     ledger["review_model"] = response.model
     ledger["manuscript_sha256"] = _hash(root / "stage-19" / "paper_revised.md")
     ledger["source_registry_sha256"] = _hash(root / "stage-04" / "source_registry.json")
+    score = ledger.get("score_1_to_10")
+    if not isinstance(score, (int, float)) or not math.isfinite(score) or score < threshold:
+        ledger["unresolved_major_issues"].append("Scientific quality score is missing or below threshold")
     ledger["verified"] = (
         ledger.get("passed") is True
         and not ledger["unresolved_major_issues"]
@@ -528,18 +622,35 @@ def _review_ledger(root: Path, stage_dir: Path, llm: LLMClient) -> None:
         and all(c.get("supported") is True for c in ledger["evidence_checks"])
     )
     valid_measurements = {m["id"] for m in _measurements(root)}
+    from researchclaw.experiment.publication_evidence import bind_review_facts
+    selection = _read_json(root / "stage-13/selection_receipt.json") or _read_json(
+        root / "stage-12/selection_receipt.json")
+    artifact = selected_experiment(root).get("structured_result_artifact", {})
+    try:
+        ledger["artifact_records"] = bind_review_facts(
+            root, ledger["evidence_checks"], valid_measurements, selection, artifact
+        )
+    except (OSError, KeyError, ValueError) as exc:
+        ledger["artifact_records"] = []
+        ledger["verified"] = False
+        ledger["unresolved_major_issues"].append(
+            f"Evidence audit did not identify valid measurement IDs or source artifacts: {exc}"
+        )
+    valid_records = {record["id"] for record in ledger["artifact_records"]}
     for check in ledger["evidence_checks"]:
         ids = check.get("evidence_ids", [])
-        if not ids or any(mid not in valid_measurements for mid in ids):
+        if not ids or any(mid not in valid_measurements | valid_records for mid in ids):
             ledger["verified"] = False
             ledger["unresolved_major_issues"].append(
-                "Evidence audit did not link a measured claim to valid measurement IDs"
+                "Evidence audit did not identify a valid measurement or source artifact"
             )
     _json(stage_dir / "review_ledger.json", ledger)
     quality = _read_json(stage_dir / "quality_report.json", {})
     quality.update(
         {
             "passed": ledger["verified"],
+            "score_1_to_10": score,
+            "editorial_notes": ledger.get("editorial_notes", []),
             "checks": [
                 {
                     "name": "evidence_and_review_audit",
@@ -632,6 +743,7 @@ def _publication_manifest(root: Path, stage_dir: Path) -> dict:
         {"id": str(p.get("id", p["cite_key"])), "type": "source", "cite_key": p["cite_key"]}
         for p in evidence["sources"].get("sources", [])
     )
+    evidence["records"].extend(ledger.get("artifact_records", []))
     evidence["claims"] = [
         {"id": f"measured-claim-{i}", "text": c["claim"], "evidence_ids": c["evidence_ids"]}
         for i, c in enumerate(ledger.get("evidence_checks", []))
@@ -677,13 +789,35 @@ def _publication_manifest(root: Path, stage_dir: Path) -> dict:
     raw_metrics = stage_dir / "measurements-raw.json"
     _json(raw_metrics, {"metrics": receipt["metrics"], "selection": receipt})
     data = [{"path": str(raw_metrics.relative_to(root)), "logical_path": "measurements-raw.json"}]
-    if (project / "results.json").is_file():
+    result_artifact = selected_experiment(root).get("structured_result_artifact")
+    if result_artifact:
         data.append(
             {
-                "path": str((project / "results.json").relative_to(root)),
+                "path": result_artifact["path"],
                 "logical_path": "results.json",
             }
         )
+    for file in sorted((root / "stage-14").glob("publication-*")):
+        if file.is_file():
+            data.append({"path": str(file.relative_to(root)), "logical_path": file.name})
+    statistics = root / "stage-20/manuscript-statistics.json"
+    if statistics.is_file():
+        data.append({"path": str(statistics.relative_to(root)), "logical_path": statistics.name})
+    for record in ledger.get("review_history", []):
+        data.append({"path": record["path"],
+                     "logical_path": "review-history/" + Path(record["path"]).name})
+    if ledger.get("review_history"):
+        for name in ("review_ledger.json", "correction_review_response.json",
+                     "review-revalidation.json"):
+            if (root / "stage-20" / name).is_file():
+                data.append({"path": "stage-20/" + name,
+                             "logical_path": "review-history/" + name})
+    added_data = {item["logical_path"] for item in data}
+    for record in ledger.get("artifact_records", []):
+        packaged = record["source"]["path"]
+        if packaged.startswith("data/") and packaged[5:] not in added_data:
+            data.append({"path": record["original_path"], "logical_path": packaged[5:]})
+            added_data.add(packaged[5:])
     figures = []
     metadata = reviewed_figures(root)
     charts_dir = root / "stage-14" / "charts"
@@ -900,7 +1034,12 @@ def run_stage(context: dict) -> dict:
     domain = _prompt_bank_domain_from_config(config)
     prompts = PromptManager(domain=domain)
     llm = LLMClient.from_rc_config(config)
-    if int(stage) >= 16:
+    # Archiving summarizes the supplied final manuscript, analysis and decision;
+    # it does not reassess the study or need another full experimental payload.
+    if int(stage) >= 16 and stage != Stage.KNOWLEDGE_ARCHIVE:
+        if stage == Stage.QUALITY_GATE:
+            from researchclaw.experiment.publication_evidence import manuscript_statistics
+            manuscript_statistics(root, stage_dir / "manuscript-statistics.json")
         evidence = _evidence(root)
         _json(stage_dir / "writer_evidence.json", evidence)
         port.context["complete_evidence"] = evidence
@@ -908,7 +1047,14 @@ def run_stage(context: dict) -> dict:
         importlib.import_module(f"researchclaw.pipeline.stage_impls.{MODULES[int(stage)]}"),
         f"_execute_{stage.name.lower()}",
     )
-    result = function(stage_dir, root, config, AdapterBundle(), llm=llm, prompts=prompts)
+    if stage == Stage.QUALITY_GATE:
+        # One real review covers quality, prior corrections, citations and data.
+        # Do not send the full manuscript/evidence through a second scoring call.
+        from researchclaw.pipeline._helpers import StageResult
+        _review_ledger(root, stage_dir, llm, config.research.quality_threshold)
+        result = StageResult(stage, StageStatus.DONE, ("quality_report.json", "review_ledger.json"))
+    else:
+        result = function(stage_dir, root, config, AdapterBundle(), llm=llm, prompts=prompts)
     _json(
         stage_dir / "stage-result.json",
         {
@@ -969,8 +1115,6 @@ def run_stage(context: dict) -> dict:
         _execution_receipt(root, stage_dir, stage)
     if stage == Stage.PEER_REVIEW:
         _second_review(root, stage_dir, llm)
-    if stage == Stage.QUALITY_GATE:
-        _review_ledger(root, stage_dir, llm)
     if stage in {Stage.PAPER_DRAFT, Stage.PAPER_REVISION}:
         manuscript = stage_dir / (
             "paper_draft.md" if stage == Stage.PAPER_DRAFT else "paper_revised.md"

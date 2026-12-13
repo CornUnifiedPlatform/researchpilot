@@ -151,11 +151,14 @@ Display model calls, tokens and CPU usage/limits as readable data. Derive review
 stage titles/order from the workflow catalog; do not hardcode a second list.
 
 The normal field `模型等待上限（分钟）` maps to
-`budgets.model_timeout_seconds` (strict integer seconds, 60..1800; default 900).
+`budgets.model_timeout_seconds` (strict integer seconds, minimum 60; default 900).
 It controls each model role's wait, not consumed CPU time. Preserve old drafts'
 existing values/version when adding this field from the current saved snapshot;
 old snapshots/configs without it use 900. Validate minute-to-integer-second
 conversion, boundaries, reload and successful save/navigation together.
+All four budget/wait fields have no fixed maximum in validation, fallback
+metadata or native HTML attributes. Public metadata supplies minimums only;
+retain finite, exact integer validation and minute-to-second conversion.
 
 Use the official shadcn sidebar-07 composition and source-owned shadcn/Radix
 primitives with Tailwind, neutral white/gray surfaces, restrained blue, normal
