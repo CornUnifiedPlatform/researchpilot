@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/research-contracts.md", "reason": "Preserve state, evidence, credentials and actual Swarmflow invariants; approved task design intentionally replaces legacy stage/guided/PDF contracts."}
+{"file": ".trellis/spec/frontend/workbench-contracts.md", "reason": "Snapshot ownership, safe artifact access, SSE and browser validation; extend for backend-owned approvals and publication."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "One schema/projection owner across worker IPC, SQLite, REST/SSE and frontend."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Reuse upstream scientific algorithms and shared projections instead of duplicating workflow logic."}
+{"file": ".trellis/tasks/10-18-research-workflow-redesign/research/implementation-contract.md", "reason": "Complete compact research context without truncation; references full source reports and reviewed design decisions for targeted reads."}
+{"file": ".trellis/spec/backend/workflow-v2.md", "reason": "Approved versioned workflow, approval and final-publication contracts"}
+{"file": ".trellis/tasks/10-18-research-workflow-redesign/research/integration-contract-v2.md", "reason": "Frozen parallel ownership and exact runtime/model/execution/publication/API interfaces"}

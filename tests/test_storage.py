@@ -22,6 +22,7 @@ def _run(store: SQLiteStore):
     return store.create_run(
         RunCreate(topic="A persisted test topic for CPU research"),
         requested_model="gpt-6-astra",
+        workflow_version="legacy-8-v1",
     )
 
 

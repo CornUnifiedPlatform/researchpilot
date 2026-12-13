@@ -15,10 +15,14 @@ dependencies = [
   "scikit-learn>=1.5,<2",
   "matplotlib>=3.8,<4",
   "openjiuwen==0.1.19",
+  "researchclaw-core==0.5.0+researchpilot.1",
 ]
 
 [project.scripts]
 researchpilot = "researchpilot.cli:main"
+
+[tool.uv.sources]
+researchclaw-core = { path = "vendor/autoresearchclaw-core", editable = true }
 
 [project.optional-dependencies]
 dev = [
@@ -28,6 +32,7 @@ dev = [
   "python-pptx>=1.0,<2",
   "Pillow>=10,<13",
   "playwright>=1.48,<2",
+  "markdown-it-py>=3,<5",
 ]
 
 [build-system]

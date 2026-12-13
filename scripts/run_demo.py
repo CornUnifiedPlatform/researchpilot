@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import os
 import re
@@ -18,10 +20,11 @@ from urllib.parse import quote
 import httpx
 
 DEFAULT_TOPIC = (
-    "How do training sample size and feature missingness affect lightweight "
-    "classification performance and computational cost?"
+    "How do conditioning and gradient noise affect the convergence of gradient descent "
+    "and momentum on reproducible synthetic quadratic optimization problems?"
 )
 FAILURE = {"failed", "cancelled"}
+NEW_WORKFLOW = "autoresearchclaw-23-v1"
 
 
 class DemoError(RuntimeError):
@@ -139,8 +142,9 @@ def _save_failure(
         diagnostics["run_status"] = run.get("status")
         diagnostics["current_stage"] = run.get("current_stage")
         diagnostics["error"] = run.get("error")
-        _write_json(run_dir / "run.json", run, secrets)
-    _write_json(run_dir / "diagnostics.json", diagnostics, secrets)
+        _write_json(_evidence_directory(run, run_dir) / "run.json", run, secrets)
+    destination = _evidence_directory(run, run_dir) if run else run_dir
+    _write_json(destination / "diagnostics.json", diagnostics, secrets)
 
 
 def _archive_failure_diagnostics(run_dir: Path) -> Path | None:
@@ -165,10 +169,12 @@ def _print_stage_changes(run: dict[str, Any], prior: dict[str, str]) -> None:
             continue
         key = str(stage.get("key", "unknown"))
         status = str(stage.get("status", "unknown"))
-        if prior.get(key) == status:
+        identity = f"{status}:{stage.get('execution_id') or 'legacy'}"
+        if prior.get(key) == identity:
             continue
-        prior[key] = status
-        detail = str(stage.get("detail") or "").strip()
+        prior[key] = identity
+        report = stage.get("report") or {}
+        detail = str(report.get("summary") or stage.get("detail") or "").strip()
         suffix = f" — {detail[:240]}" if detail else ""
         print(f"[{key}] {status}{suffix}", flush=True)
 
@@ -180,7 +186,12 @@ def _download_outputs(
     run_dir: Path,
     secrets: list[str],
     deadline: float,
+    *,
+    include_diagnostics: bool = False,
 ) -> None:
+    if run.get("workflow_version") == NEW_WORKFLOW:
+        _download_current(client, base_url, run, run_dir, secrets, deadline, include_diagnostics)
+        return
     run_id = quote(str(run["id"]), safe="")
     artifacts_response = _request(
         client,
@@ -217,8 +228,6 @@ def _download_outputs(
         target.write_bytes(response.content)
         expected = artifact.get("sha256")
         if expected:
-            import hashlib
-
             actual = hashlib.sha256(response.content).hexdigest()
             if actual != expected:
                 raise DemoError(f"Artifact checksum mismatch for {filename}.")
@@ -242,6 +251,78 @@ def _download_outputs(
     _write_json(run_dir / "artifact_manifest.json", artifacts, secrets)
 
 
+def _evidence_directory(run: dict[str, Any], run_dir: Path) -> Path:
+    return run_dir / "validation" if run.get("workflow_version") == NEW_WORKFLOW else run_dir
+
+
+def _download_current(
+    client: httpx.Client,
+    base_url: str,
+    run: dict[str, Any],
+    run_dir: Path,
+    secrets: list[str],
+    deadline: float,
+    include_diagnostics: bool,
+) -> None:
+    """Download the backend-selected publication without mixing history into it."""
+    run_url = f"{base_url}/api/runs/{quote(str(run['id']), safe='')}"
+    delivery = _request(
+        client, "GET", f"{run_url}/deliverables", timeout=max(0.2, deadline - time.monotonic())
+    ).json()
+    if not isinstance(delivery, dict) or delivery.get("status") != "ready":
+        raise DemoError("Completed run has no ready current publication.")
+    primary = delivery.get("primary_pdf")
+    if not isinstance(primary, dict) or primary.get("state") != "valid" or not primary.get("id"):
+        raise DemoError("Current publication has no valid primary PDF artifact.")
+    artifacts = {}
+    for group in delivery.get("groups", []):
+        for artifact in group.get("artifacts", []):
+            if artifact.get("state") != "valid":
+                raise DemoError("Current publication includes a stale or failed artifact.")
+            artifacts[artifact["id"]] = artifact
+    artifacts[primary["id"]] = primary
+    pdf = _request(
+        client,
+        "GET",
+        f"{base_url}/api/artifacts/{quote(primary['id'], safe='')}",
+        timeout=max(0.2, deadline - time.monotonic()),
+    ).content
+    if not pdf.startswith(b"%PDF-") or hashlib.sha256(pdf).hexdigest() != primary.get("sha256"):
+        raise DemoError("Current PDF is invalid or does not match its registered checksum.")
+    bundled = _request(
+        client, "GET", f"{run_url}/export", timeout=max(0.2, deadline - time.monotonic())
+    ).content
+    try:
+        with zipfile.ZipFile(io.BytesIO(bundled)) as archive:
+            if archive.testzip() or archive.read("paper.pdf") != pdf:
+                raise DemoError("Exported paper does not match the current PDF.")
+            manifest = json.loads(archive.read("manifest.json"))
+    except (zipfile.BadZipFile, KeyError, ValueError) as error:
+        raise DemoError("Export is missing a valid paper.pdf or manifest.json.") from error
+    if manifest.get("candidate_id") != delivery.get("candidate_id") or (
+        manifest.get("run_id") != run["id"] or manifest.get("revision") != run["active_revision"]
+    ):
+        raise DemoError("Exported manifest belongs to a different publication or run revision.")
+    # Write only after both downloads agree, so a failed refresh does not replace the paper.
+    for name, content in (("paper.pdf", pdf), ("bundle.zip", bundled)):
+        temporary = run_dir / f".{name}.tmp"
+        temporary.write_bytes(content)
+        temporary.replace(run_dir / name)
+    evidence = _evidence_directory(run, run_dir)
+    _write_json(evidence / "deliverables.json", delivery, secrets)
+    _write_json(evidence / "artifact_manifest.json", list(artifacts.values()), secrets)
+    _write_json(evidence / "run.json", run, secrets)
+    if include_diagnostics:
+        history = _request(
+            client,
+            "GET",
+            f"{run_url}/artifacts?view=history",
+            timeout=max(0.2, deadline - time.monotonic()),
+        ).json()
+        _write_json(run_dir / "diagnostics" / "artifact-history.json", history, secrets)
+    print(f"Paper: {run_dir / 'paper.pdf'}", flush=True)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -250,7 +331,14 @@ def _parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--model", default="gpt-6-astra")
+    parser.add_argument("--model", help="Override the backend-configured model.")
+    parser.add_argument("--dataset", default="auto")
+    parser.add_argument("--language", choices=("en", "zh"), default="en")
+    parser.add_argument(
+        "--diagnostics",
+        action="store_true",
+        help="Save process/history metadata separately from the final package.",
+    )
     parser.add_argument(
         "--run-id",
         help="Monitor and export this existing run without creating another run.",
@@ -262,13 +350,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--topic", default=DEFAULT_TOPIC)
     parser.add_argument(
         "--intervene",
-        help="Apply a versioned research-plan change after the plan stage completes.",
+        help="Removed option; use validate_manual.py --feedback for explicit stage decisions.",
     )
-    parser.add_argument("--deadline-seconds", type=int, default=1_800)
+    parser.add_argument("--deadline-seconds", type=int, default=14_400)
     parser.add_argument("--poll-seconds", type=float, default=2.0)
-    parser.add_argument("--max-calls", type=int, default=24)
-    parser.add_argument("--max-tokens", type=int, default=80_000)
-    parser.add_argument("--cpu-seconds", type=int, default=1_200)
+    parser.add_argument("--max-calls", type=int, help="Override backend call budget.")
+    parser.add_argument("--max-tokens", type=int, help="Override backend token budget.")
+    parser.add_argument("--cpu-seconds", type=int, help="Override backend CPU seconds budget.")
     return parser
 
 
@@ -280,14 +368,19 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    if args.run_id and args.intervene:
-        print("--intervene can only be used when creating a new run.", file=sys.stderr)
+    if args.intervene:
+        print(
+            "--intervene is replaced by validate_manual.py --feedback for stage decisions.",
+            file=sys.stderr,
+        )
         return 2
     if args.run_id and re.fullmatch(r"[a-f0-9]{32}", args.run_id) is None:
         print("run-id must be a 32-character lowercase hexadecimal ID.", file=sys.stderr)
         return 2
     if not args.run_id and (
-        args.max_calls < 4 or args.max_tokens < 1_000 or not 30 <= args.cpu_seconds <= 7_200
+        (args.max_calls is not None and not 4 <= args.max_calls <= 1024)
+        or (args.max_tokens is not None and not 1_000 <= args.max_tokens <= 10_000_000)
+        or (args.cpu_seconds is not None and not 30 <= args.cpu_seconds <= 28_800)
     ):
         print("The requested run budgets are outside the supported bounds.", file=sys.stderr)
         return 2
@@ -296,13 +389,10 @@ def main(argv: list[str] | None = None) -> int:
     output_root = args.output.expanduser().resolve()
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     run_dir = output_root / f"pending-{stamp}"
-    if not args.run_id:
-        run_dir.mkdir(parents=True, exist_ok=True)
     secrets = _secret_values()
     run: dict[str, Any] | None = None
     deadline = time.monotonic() + args.deadline_seconds
     stage_status: dict[str, str] = {}
-    intervention_applied = False
 
     try:
         with httpx.Client(headers={"Accept": "application/json"}) as client:
@@ -324,29 +414,31 @@ def main(argv: list[str] | None = None) -> int:
                 run = existing
                 run_dir = output_root / args.run_id
                 run_dir.mkdir(parents=True, exist_ok=True)
-                archived = _archive_failure_diagnostics(run_dir)
+                archived = _archive_failure_diagnostics(_evidence_directory(run, run_dir))
                 if archived is not None:
                     print(f"Preserved prior failure diagnostics at {archived}.", flush=True)
-                _write_json(run_dir / "run.json", run, secrets)
+                _write_json(_evidence_directory(run, run_dir) / "run.json", run, secrets)
                 print(f"Monitoring existing research run {run['id']}.", flush=True)
             else:
-                config = _request(
-                    client, "GET", f"{base_url}/api/config/public", timeout=10
-                ).json()
+                config = _request(client, "GET", f"{base_url}/api/config/public", timeout=10).json()
                 if not isinstance(config, dict) or not config.get("configured"):
                     raise DemoError(
                         "The backend has no configured model provider. Check .env locally."
                     )
                 request_body = {
                     "topic": args.topic,
-                    "dataset": "wine",
+                    "dataset": args.dataset,
                     "mode": "auto",
-                    "language": "zh",
+                    "language": args.language,
                     "model": args.model,
                     "budgets": {
-                        "max_calls": args.max_calls,
-                        "max_tokens": args.max_tokens,
-                        "cpu_seconds": args.cpu_seconds,
+                        key: value
+                        for key, value in {
+                            "max_calls": args.max_calls,
+                            "max_tokens": args.max_tokens,
+                            "cpu_seconds": args.cpu_seconds,
+                        }.items()
+                        if value is not None
                     },
                 }
                 created = _request(
@@ -359,9 +451,15 @@ def main(argv: list[str] | None = None) -> int:
                 run = _snapshot(created)
                 run_dir = output_root / str(run["id"])
                 run_dir.mkdir(parents=True, exist_ok=True)
-                _write_json(run_dir / "run.json", run, secrets)
-                print(f"Research run {run['id']} started with model {args.model}.", flush=True)
-                print("Experiment execution uses the local CPU plan.", flush=True)
+                _write_json(_evidence_directory(run, run_dir) / "run.json", run, secrets)
+                print(
+                    f"Research run {run['id']} started with model "
+                    f"{run.get('requested_model') or args.model or 'configured default'}.",
+                    flush=True,
+                )
+                print(
+                    "Generated experiments use the backend-controlled CPU environment.", flush=True
+                )
 
             while True:
                 remaining = deadline - time.monotonic()
@@ -374,50 +472,14 @@ def main(argv: list[str] | None = None) -> int:
                     timeout=min(15.0, remaining),
                 )
                 run = _snapshot(response)
-                _write_json(run_dir / "run.json", run, secrets)
+                _write_json(_evidence_directory(run, run_dir) / "run.json", run, secrets)
                 _print_stage_changes(run, stage_status)
                 status = str(run.get("status"))
 
-                plan_completed = any(
-                    isinstance(stage, dict)
-                    and stage.get("key") == "plan"
-                    and stage.get("status") == "completed"
-                    for stage in run.get("stages", [])
-                )
-                if (
-                    args.intervene
-                    and not intervention_applied
-                    and plan_completed
-                    and status in {"running", "completed"}
-                ):
-                    before_revision = run.get("active_revision")
-                    _write_json(run_dir / "intervention-before.json", run, secrets)
-                    revised_response = _request(
-                        client,
-                        "POST",
-                        f"{base_url}/api/runs/{quote(str(run['id']), safe='')}/interventions",
-                        timeout=min(15.0, max(0.2, deadline - time.monotonic())),
-                        json={"instruction": args.intervene, "restart_from": "plan"},
-                    )
-                    run = _snapshot(revised_response)
-                    if run.get("active_revision") == before_revision:
-                        raise DemoError(
-                            "The requested plan intervention did not create a new revision."
-                        )
-                    status = str(run.get("status"))
-                    intervention_applied = True
-                    _write_json(run_dir / "run.json", run, secrets)
-                    _print_stage_changes(run, stage_status)
-                    print(
-                        "Applied the steering as a new plan revision; "
-                        "downstream stages will rerun.",
-                        flush=True,
-                    )
-
                 if status == "waiting_for_user":
                     raise DemoError(
-                        "Run is waiting for a human checkpoint. Continue it in the workbench; "
-                        "--intervene applies a separate versioned plan revision."
+                        "Run is waiting for an explicit stage decision. Use the workbench or "
+                        "validate_manual.py for automated test decisions."
                     )
                 elif status in FAILURE or status == "paused":
                     error = run.get("error") or {}
@@ -429,13 +491,6 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     raise DemoError(f"Run ended as {status} ({code}): {message}")
                 elif status == "completed":
-                    if args.intervene and not intervention_applied:
-                        raise DemoError(
-                            "The run completed without a completed plan stage; "
-                            "the requested plan intervention was not applied."
-                        )
-                    if intervention_applied and run.get("active_revision") == 1:
-                        raise DemoError("The revised research run did not retain its new revision.")
                     break
                 time.sleep(min(args.poll_seconds, max(0.0, deadline - time.monotonic())))
 
@@ -449,21 +504,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             if final.get("status") != "completed":
                 raise DemoError("Run status changed before the final snapshot was saved.")
-            if args.intervene:
-                final_revision = final.get("active_revision")
-                applied_records = [
-                    intervention
-                    for intervention in final.get("interventions", [])
-                    if isinstance(intervention, dict)
-                    and intervention.get("revision_id") == final_revision
-                    and intervention.get("effective_at")
-                ]
-                if not applied_records:
-                    raise DemoError(
-                        "The completed run does not show the requested intervention taking effect."
-                    )
-            _write_json(run_dir / "run.json", final, secrets)
-            _download_outputs(client, base_url, final, run_dir, secrets, deadline)
+            _write_json(_evidence_directory(final, run_dir) / "run.json", final, secrets)
+            _download_outputs(
+                client,
+                base_url,
+                final,
+                run_dir,
+                secrets,
+                deadline,
+                include_diagnostics=args.diagnostics,
+            )
 
         print(f"Completed. Snapshot and downloads: {run_dir}", flush=True)
         used_models = final.get("actual_models") or [final.get("requested_model", args.model)]

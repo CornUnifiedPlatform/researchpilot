@@ -8,15 +8,8 @@ export type RunStatus =
   | "failed"
   | "cancelled";
 
-export type StageKey =
-  | "brief"
-  | "literature"
-  | "plan"
-  | "experiment"
-  | "analysis"
-  | "writing"
-  | "review"
-  | "export";
+// Stage identities and ordering are supplied by the versioned backend catalog.
+export type StageKey = string;
 
 export type StageStatus =
   | "pending"
@@ -30,6 +23,7 @@ export interface BudgetLimits {
   max_calls: number;
   max_tokens: number;
   cpu_seconds: number;
+  model_timeout_seconds: number;
 }
 
 export interface Usage {
@@ -49,6 +43,14 @@ export interface RunStage {
   title: string;
   status: StageStatus;
   detail?: string | null;
+  phase: string | null;
+  order: number | null;
+  execution_id: string | null;
+  result_revision: number | null;
+  report: StageReport | null;
+  approval_status: "not_required" | "pending" | "approved" | "changes_requested" | "superseded" | "cancelled";
+  allowed_actions: string[];
+  feedback_restart?: string | null;
 }
 
 export interface ResearchEvent {
@@ -90,14 +92,18 @@ export interface ArtifactRecord {
   state: "valid" | "stale" | "failed";
   created_at: string;
   download_url: string;
-  [key: string]: unknown;
+  logical_role: string | null;
+  visibility: "deliverable" | "process";
+  execution_id: string | null;
+  media_type: string | null;
+  preview_url: string | null;
 }
 
 export interface InterventionRecord {
   id: string;
   instruction: string;
   revision_id: number;
-  restart_from: "literature" | "plan" | "writing" | "human_response" | null;
+  restart_from: string;
   created_at: string;
   effective_at?: string | null;
 }
@@ -108,7 +114,15 @@ export interface RunSnapshot {
   status: RunStatus;
   current_stage: StageKey | null;
   active_revision: number;
-  mode: "auto" | "guided";
+  mode: "auto" | "manual" | "guided";
+  review_stages: StageKey[];
+  settings_version: number;
+  workflow_version: string;
+  state_version: number;
+  parent_run_id: string | null;
+  pending_approval: StageApproval | null;
+  available_actions: string[];
+  deliverables: DeliverablesSnapshot;
   language: "en" | "zh";
   dataset: string;
   requested_model: string;
@@ -144,6 +158,7 @@ export interface PublicConfig {
   fallback_models: string[];
   datasets: DatasetOption[];
   default_budgets: BudgetLimits;
+  budget_limits?: Partial<Record<keyof BudgetLimits, { min: number }>>;
 }
 
 export interface HealthResponse {
@@ -168,21 +183,73 @@ export interface ApiErrorBody {
   };
 }
 
-export interface StageProjection {
-  key: StageKey;
-  title: string;
-  status: StageStatus;
-  detail?: string | null;
-  index: number;
+export interface WorkflowCatalog {
+  workflow_version: string;
+  phases: { key: string; title: string }[];
+  stages: { key: string; title: string; phase: string; order: number; description: string }[];
+  modes: ("auto" | "manual")[];
 }
 
-export const STAGE_ORDER: StageProjection[] = [
-  { key: "brief", title: "课题梳理", status: "pending", index: 0 },
-  { key: "literature", title: "文献调研", status: "pending", index: 1 },
-  { key: "plan", title: "研究设计", status: "pending", index: 2 },
-  { key: "experiment", title: "CPU 实验", status: "pending", index: 3 },
-  { key: "analysis", title: "结果分析", status: "pending", index: 4 },
-  { key: "writing", title: "论文撰写", status: "pending", index: 5 },
-  { key: "review", title: "证据核查", status: "pending", index: 6 },
-  { key: "export", title: "成果导出", status: "pending", index: 7 },
-];
+export interface StageCheck {
+  name: string;
+  status: "passed" | "failed" | "pending";
+  detail: string;
+}
+
+export interface StageReport {
+  id: string;
+  stage: string;
+  execution_id: string;
+  revision_id: number;
+  summary: string;
+  findings: string[];
+  changes_from_previous: string[];
+  limitations: string[];
+  checks: StageCheck[];
+  artifact_ids: string[];
+  next_stage: string | null;
+  created_at: string;
+}
+
+export interface StageApproval {
+  id: string;
+  stage: string;
+  execution_id: string;
+  report_id: string;
+  revision_id: number;
+  candidate_id: string | null;
+  status: "pending" | "approved" | "changes_requested" | "superseded" | "cancelled";
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface StageDecision {
+  approval_id: string;
+  expected_revision: number;
+  execution_id: string;
+  idempotency_key: string;
+  instruction?: string;
+}
+
+export interface CommandResult {
+  command_id: string;
+  replayed: boolean;
+  run: RunSnapshot;
+}
+
+export interface DeliverablesSnapshot {
+  status: "unavailable" | "draft" | "blocked" | "ready";
+  candidate_id: string | null;
+  primary_pdf: ArtifactRecord | null;
+  groups: { key: "paper" | "code" | "data_and_figures"; title: string; artifacts: ArtifactRecord[] }[];
+  checks: StageCheck[];
+  unresolved_issues: string[];
+  history_url: string;
+}
+
+export interface RunSettingsPatch {
+  expected_settings_version: number;
+  mode?: "auto" | "manual";
+  review_stages?: StageKey[];
+  budgets?: Partial<BudgetLimits>;
+}

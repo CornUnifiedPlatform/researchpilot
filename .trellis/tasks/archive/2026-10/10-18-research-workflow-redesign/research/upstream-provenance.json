@@ -1,0 +1,25 @@
+{
+  "repository": "https://github.com/aiming-lab/AutoResearchClaw",
+  "commit": "be4ba4755bf1b52220f25e13b2293b5956590070",
+  "tree_sha": "06deee20510ad5a2f9b9e82718882ea3723c383f",
+  "archive_sha256": "d09e6654177273a4f9dca208b2787c04c6d0b77a703b953ea7e7e11206b3e9fd",
+  "core_fingerprint_sha256": "64f4c4102c14fa5daf4b683ec92824c7b595752198fec273c2f5980feeebcf7c",
+  "core_file_count": 356,
+  "core_bytes": 3386395,
+  "changed_from_researched_snapshot": [],
+  "new_in_pinned": [],
+  "missing_in_pinned": [],
+  "version": "0.5.0",
+  "python": ">=3.11",
+  "dependencies": [
+    "pyyaml>=6.0",
+    "rich>=13.0",
+    "arxiv>=2.1",
+    "numpy>=1.24"
+  ],
+  "license": {
+    "text": "MIT"
+  },
+  "local_pinned_root": "/tmp/researchpilot-arc-pinned-be4ba475",
+  "product_code_changed": false
+}

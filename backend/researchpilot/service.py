@@ -13,16 +13,19 @@ from typing import Any, Protocol
 
 from .config import Settings
 from .schemas import (
-    TERMINAL_STATUSES,
     Artifact,
+    CommandResult,
     Event,
     Intervention,
     RunCreate,
+    RunSettingsPatch,
     RunSnapshot,
     RunStatus,
+    StageDecision,
     stage_index,
 )
 from .storage import SQLiteStore
+from .workflow import WORKFLOW_VERSION, RuntimeOutcome, WorkflowConflict
 
 logger = logging.getLogger("researchpilot.service")
 _HUMAN_ACK = {
@@ -92,7 +95,7 @@ class RunEngine(Protocol):
         settings: Settings,
         control: RunControl,
         service: ResearchService,
-    ) -> None: ...
+    ) -> RuntimeOutcome: ...
 
 
 class ResearchService:
@@ -105,13 +108,14 @@ class ResearchService:
         self.settings = settings
         self.store = store or SQLiteStore(settings)
         if engine is None:
-            from .agents.runtime import SwarmflowResearchEngine
+            from .agents.research_runtime import ResearchWorkflowEngine
 
-            engine = SwarmflowResearchEngine()
+            engine = ResearchWorkflowEngine()
         self.engine = engine
         self._queue: asyncio.Queue[str | None] | None = None
         self._worker: asyncio.Task[None] | None = None
         self._active: dict[str, RunControl] = {}
+        self._enqueued: set[str] = set()
         self._started = False
         self._stopping = False
 
@@ -124,8 +128,12 @@ class ResearchService:
             logger.info("Marked interrupted run %s as paused", run_id)
         self._queue = asyncio.Queue()
         for row in self.store.list_run_rows(1000):
-            if row["status"] == RunStatus.QUEUED.value:
+            if (
+                row["status"] == RunStatus.QUEUED.value
+                and row["workflow_version"] == WORKFLOW_VERSION
+            ):
                 self._queue.put_nowait(row["id"])
+                self._enqueued.add(row["id"])
         self._worker = asyncio.create_task(self._worker_loop(), name="researchpilot-run-worker")
         self._started = True
 
@@ -151,6 +159,7 @@ class ResearchService:
         assert self._queue is not None
         while True:
             run_id = await self._queue.get()
+            self._enqueued.discard(run_id)
             try:
                 if run_id is None:
                     return
@@ -162,116 +171,90 @@ class ResearchService:
                 self._queue.task_done()
 
     async def _execute(self, run_id: str) -> None:
-        snapshot = self.store.get_snapshot(run_id)
+        if not self.store.claim_run(run_id):
+            return
         control = RunControl()
         self._active[run_id] = control
-        self.store.update_run(run_id, status=RunStatus.RUNNING, error=None, current_stage=None)
-        self.store.add_event(
-            run_id,
-            "run_started",
-            {"revision": snapshot.active_revision},
-            revision=snapshot.active_revision,
-            attempt_id=control.attempt_id,
-        )
         try:
             snapshot = self.store.get_snapshot(run_id)
-            await self.engine.execute(snapshot, self.store, self.settings, control, self)
-        except RestartResearch as exc:
-            self.store.update_state(
-                run_id,
-                next_restart_from=exc.restart_from,
-                next_instruction=exc.instruction,
-            )
-            self.store.update_run(run_id, status=RunStatus.QUEUED, error=None, current_stage=None)
-            self.store.add_event(
-                run_id,
-                "revision_queued",
-                {"restart_from": exc.restart_from, "revision": exc.revision},
-                revision=exc.revision,
-                attempt_id=control.attempt_id,
-            )
-            if not self._stopping and self._queue is not None:
-                self._queue.put_nowait(run_id)
-            elif self._stopping:
-                self.store.update_run(run_id, status=RunStatus.PAUSED)
-        except RunPaused:
-            self.store.update_run(run_id, status=RunStatus.PAUSED, error=None)
-            self.store.add_event(
-                run_id,
-                "run_paused",
-                {"stage": self.store.get_snapshot(run_id).current_stage},
-                attempt_id=control.attempt_id,
-            )
-        except RunCancelled:
-            self.store.update_run(run_id, status=RunStatus.CANCELLED, error=None)
-            self.store.add_event(run_id, "run_cancelled", attempt_id=control.attempt_id)
-        except asyncio.CancelledError:
-            self.store.update_run(run_id, status=RunStatus.PAUSED, error=None)
-            self.store.add_event(
-                run_id,
-                "run_interrupted",
-                {"message": "The server stopped during this attempt."},
-                attempt_id=control.attempt_id,
-            )
-            raise
-        except BaseException as exc:
-            if control.cancel_requested:
-                self.store.update_run(run_id, status=RunStatus.CANCELLED, error=None)
-                self.store.add_event(run_id, "run_cancelled", attempt_id=control.attempt_id)
-            elif control.pause_requested or self._stopping:
-                self.store.update_run(run_id, status=RunStatus.PAUSED, error=None)
-                self.store.add_event(run_id, "run_paused", attempt_id=control.attempt_id)
-            else:
-                error = self._safe_error(exc)
-                self.store.update_run(run_id, status=RunStatus.FAILED, error=error)
-                self.store.add_event(
-                    run_id,
-                    "run_failed",
-                    {
-                        "code": error.code,
-                        "message": error.message,
-                        "recoverable": error.recoverable,
-                    },
-                    attempt_id=control.attempt_id,
+            outcome = await self.engine.execute(snapshot, self.store, self.settings, control, self)
+            current = self.store.get_snapshot(run_id)
+            expected = {
+                RuntimeOutcome.WAITING: "waiting_for_user",
+                RuntimeOutcome.COMPLETED: "completed",
+                RuntimeOutcome.QUEUED: "queued",
+                RuntimeOutcome.INTERRUPTED: "paused",
+            }
+            if control.cancel_requested or current.status == RunStatus.CANCELLED:
+                return
+            if control.pause_requested or self._stopping:
+                self.store.finish_interrupted(run_id, paused=True)
+            elif outcome not in expected or current.status.value != expected[outcome]:
+                raise ServiceError(
+                    "runtime_incomplete",
+                    "The research engine returned without a validated durable outcome.",
+                    500,
+                    True,
                 )
-                logger.error("Research run %s failed (%s)", run_id, type(exc).__name__)
-        else:
-            if control.cancel_requested:
-                self.store.update_run(run_id, status=RunStatus.CANCELLED, error=None)
-                self.store.add_event(run_id, "run_cancelled", attempt_id=control.attempt_id)
-            elif control.pause_requested or self._stopping:
-                self.store.update_run(run_id, status=RunStatus.PAUSED, error=None)
-                self.store.add_event(run_id, "run_paused", attempt_id=control.attempt_id)
-            else:
-                self.store.update_run(run_id, status=RunStatus.COMPLETED, error=None)
-                self.store.add_event(run_id, "run_completed", attempt_id=control.attempt_id)
+            elif outcome == RuntimeOutcome.COMPLETED and current.deliverables.status != "ready":
+                raise ServiceError(
+                    "publication_not_ready",
+                    "Completion requires a verified current PDF and package.",
+                    409,
+                    True,
+                )
+        except (RunPaused, RunCancelled):
+            self.store.finish_interrupted(run_id, paused=True)
+        except asyncio.CancelledError:
+            self.store.finish_interrupted(run_id, paused=True)
+            raise
+        except Exception as exc:
+            error = self._safe_error(exc)
+            self.store.finish_interrupted(
+                run_id,
+                error=error.model_dump(),
+                paused=control.pause_requested or self._stopping,
+                failure_details=getattr(exc, "details", None),
+            )
+            logger.error("Research run %s failed (%s)", run_id, type(exc).__name__)
         finally:
+            self.store.release_execution(run_id, control.attempt_id)
             self._active.pop(run_id, None)
+            row = self.store.get_row(run_id)
+            if row and row["status"] == "queued" and not self._stopping:
+                self._enqueue(run_id)
 
-    @staticmethod
-    def _safe_error(error: BaseException):
+    def _safe_error(self, error: BaseException):
         from .schemas import RunError
 
-        if isinstance(error, ServiceError):
-            message = error.message
+        if isinstance(error, (ServiceError, WorkflowConflict)) or hasattr(error, "code"):
+            message = getattr(error, "message", str(error))
             code = error.code
-            recoverable = error.recoverable
+            recoverable = getattr(error, "recoverable", True)
         else:
             message = str(error).strip()
             code = "research_failed"
             recoverable = True
 
+        message = message.strip()
+        if self.settings.api_key:
+            message = message.replace(self.settings.api_key, "[redacted]")
         message = re.sub(
-            r"(?i)(api[_-]?key|authorization|secret|password)(\s*[:=]\s*)[^\s,;]+",
+            r"""(?i)(api[_-]?key|authorization|secret|password)(["']?\s*[:=]\s*)"""
+            r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:Bearer\s+)?[^\s,;]+)""",
             r"\1\2[redacted]",
             message,
         )
         message = re.sub(r"\bsk-[A-Za-z0-9_-]{12,}\b", "[redacted]", message)
-        if not message or len(message) > 500:
+        if not message:
             message = (
                 "The research workflow failed. Inspect the saved stage events and resume "
                 "after correcting the issue."
             )
+        elif len(message) > 4000:
+            # Keep the leading cause and final exception after sanitizing the entire
+            # message; replacing long diagnostics erased actionable stage failures.
+            message = f"{message[:3000]}\n… [message shortened] …\n{message[-900:]}"
         return RunError(
             code=code,
             message=message,
@@ -303,139 +286,91 @@ class ResearchService:
         except KeyError as exc:
             raise ServiceError("run_not_found", "Research run was not found.", 404) from exc
 
-    def pause(self, run_id: str) -> RunSnapshot:
+    def _workflow_command(self, run_id: str, action: str) -> RunSnapshot:
+        self.get_run(run_id)
+        try:
+            self.store.control_run(run_id, action, active=run_id in self._active)
+        except WorkflowConflict as exc:
+            raise ServiceError(exc.code, exc.message, 409, True) from exc
+        control = self._active.get(run_id)
+        if control and action == "pause":
+            control.request_pause()
+        if control and action == "cancel":
+            control.request_cancel()
         snapshot = self.get_run(run_id)
-        if snapshot.status in TERMINAL_STATUSES:
-            raise ServiceError(
-                "invalid_transition",
-                "A completed, failed, or cancelled run cannot be paused.",
-                409,
-            )
-        if snapshot.status == RunStatus.PAUSED:
-            return snapshot
         if snapshot.status == RunStatus.QUEUED:
-            self.store.update_run(run_id, status=RunStatus.PAUSED, error=None)
-            self.store.add_event(run_id, "run_paused", {"before_start": True})
-        else:
-            self.store.update_run(run_id, status=RunStatus.PAUSING)
-            self.store.add_event(run_id, "pause_requested")
-            control = self._active.get(run_id)
-            if control:
-                control.request_pause()
-        return self.get_run(run_id)
+            self._enqueue(run_id)
+        return snapshot
+
+    def pause(self, run_id: str) -> RunSnapshot:
+        return self._workflow_command(run_id, "pause")
 
     async def resume(self, run_id: str, instruction: str | None = None) -> RunSnapshot:
-        snapshot = self.get_run(run_id)
-        if snapshot.status == RunStatus.WAITING_FOR_USER:
-            control = self._active.get(run_id)
-            if not control or not control.pending_human_id or not control.human_reply:
-                raise ServiceError(
-                    "human_reply_unavailable",
-                    "The pending review cannot accept a reply right now.",
-                    409,
-                    True,
-                )
-            correlation_id = control.pending_human_id
-            answer = (
-                instruction.strip()
-                if instruction and instruction.strip()
-                else _HUMAN_ACK[snapshot.language]
-            )
-            try:
-                await control.human_reply(correlation_id, answer)
-            except Exception as exc:
-                raise ServiceError(
-                    "human_reply_failed",
-                    "The guided review could not receive the response. Retry while it is waiting.",
-                    503,
-                    True,
-                ) from exc
-            intervention = self.store.record_human_response(
-                run_id, answer, effective_at=snapshot.current_stage or "plan_review"
-            )
-            control.pending_human_id = None
-            control.human_prompt = None
-            self.store.update_run(run_id, status=RunStatus.RUNNING, error=None)
-            self.store.add_event(
-                run_id,
-                "human_reply_sent",
-                {
-                    "correlation_id": correlation_id,
-                    "intervention_id": intervention.id,
-                    "instruction": answer,
-                },
-            )
-            return self.get_run(run_id)
-        if snapshot.status == RunStatus.PAUSED:
-            self.store.update_run(run_id, status=RunStatus.QUEUED, error=None)
-            self.store.add_event(
-                run_id,
-                "run_resumed",
-                {"instruction": instruction} if instruction else {},
-            )
-            self._enqueue(run_id)
-            return self.get_run(run_id)
-        if snapshot.status in {RunStatus.RUNNING, RunStatus.PAUSING, RunStatus.QUEUED}:
-            return snapshot
-        raise ServiceError("invalid_transition", "This run cannot be resumed.", 409)
-
-    def cancel(self, run_id: str) -> RunSnapshot:
-        snapshot = self.get_run(run_id)
-        if snapshot.status in TERMINAL_STATUSES:
-            return snapshot
-        if snapshot.status == RunStatus.QUEUED:
-            self.store.update_run(run_id, status=RunStatus.CANCELLED, error=None)
-            self.store.add_event(run_id, "run_cancelled", {"before_start": True})
-        else:
-            self.store.add_event(run_id, "cancel_requested")
-            control = self._active.get(run_id)
-            if control:
-                control.request_cancel()
-        return self.get_run(run_id)
-
-    def intervene(self, run_id: str, instruction: str, restart_from: str) -> RunSnapshot:
-        snapshot = self.get_run(run_id)
-        if snapshot.status == RunStatus.CANCELLED:
-            raise ServiceError("invalid_transition", "A cancelled run cannot be revised.", 409)
-        if snapshot.error and snapshot.error.code == "unsupported_research_scope":
+        if instruction and instruction.strip():
             raise ServiceError(
-                "unsupported_research_scope",
-                "This topic cannot be handled by the selected CPU workflow. Create a new run "
-                "with a supported research topic.",
-                409,
-                False,
-            )
-        control = self._active.get(run_id)
-        if control and control.pending_interventions:
-            raise ServiceError(
-                "intervention_pending",
-                "Wait for the current intervention to reach its safe boundary before "
-                "submitting another.",
+                "explicit_revision_required",
+                "Use the stage revise or intervention endpoint to change research inputs.",
                 409,
                 True,
             )
-        intervention = self.store.create_intervention(run_id, instruction, restart_from)
-        self.store.add_event(
-            run_id,
-            "intervention_received",
-            {
-                "intervention_id": intervention.id,
-                "restart_from": restart_from,
-                "revision": intervention.revision_id,
-            },
-            revision=intervention.revision_id,
-        )
-        if control:
-            control.pending_interventions.append(intervention)
-        else:
-            self.store.set_intervention_effective(intervention.id, restart_from)
-            self.store.update_state(
-                run_id,
-                next_restart_from=restart_from,
-                next_instruction=instruction,
+        return self._workflow_command(run_id, "resume")
+
+    def cancel(self, run_id: str) -> RunSnapshot:
+        return self._workflow_command(run_id, "cancel")
+
+    def intervene(self, run_id: str, instruction: str, restart_from: str) -> RunSnapshot:
+        snapshot = self.get_run(run_id)
+        if snapshot.error and snapshot.error.code == "unsupported_research_scope":
+            raise ServiceError(
+                "unsupported_research_scope",
+                "Create a new run with a supported research topic.",
+                409,
             )
-            self.store.update_run(run_id, status=RunStatus.QUEUED, error=None, current_stage=None)
+        try:
+            self.store.revise_run(run_id, restart_from, instruction)
+        except WorkflowConflict as exc:
+            raise ServiceError(exc.code, exc.message, 409, True) from exc
+        control = self._active.get(run_id)
+        if control:
+            control.request_cancel()
+        self._enqueue(run_id)
+        return self.get_run(run_id)
+
+    def decide_stage(
+        self, run_id: str, stage: str, command: StageDecision, *, revise: bool
+    ) -> CommandResult:
+        self.get_run(run_id)
+        try:
+            command_id, replayed = self.store.decide_stage(run_id, stage, command, revise=revise)
+        except WorkflowConflict as exc:
+            raise ServiceError(exc.code, exc.message, 409, True) from exc
+        snapshot = self.get_run(run_id)
+        if not replayed and snapshot.status == RunStatus.QUEUED:
             self._enqueue(run_id)
+        return CommandResult(command_id=command_id, replayed=replayed, run=snapshot)
+
+    def clone_run(self, run_id: str) -> RunSnapshot:
+        old = self.get_run(run_id)
+        request = RunCreate(
+            topic=old.topic,
+            dataset=old.dataset,
+            language=old.language,
+            mode=old.mode,
+            model=old.requested_model,
+            budgets=old.budgets,
+            review_stages=old.review_stages if old.workflow_version == WORKFLOW_VERSION else [],
+        )
+        run = self.store.create_run(request, old.requested_model, parent_run_id=run_id)
+        self.store.add_event(run.id, "run_cloned", {"parent_run_id": run_id})
+        self._enqueue(run.id)
+        return self.get_run(run.id)
+
+    def update_settings(self, run_id: str, patch: RunSettingsPatch) -> RunSnapshot:
+        self.get_run(run_id)
+        try:
+            self.store.update_settings(run_id, patch, active=run_id in self._active)
+        except WorkflowConflict as exc:
+            raise ServiceError(exc.code, exc.message, 409, True) from exc
         return self.get_run(run_id)
 
     def increase_token_budget(self, run_id: str, max_tokens: int) -> RunSnapshot:
@@ -579,17 +514,9 @@ class ResearchService:
         cpu_seconds: int = 0,
         model: str | None = None,
     ) -> None:
-        row = self.store.get_row(run_id)
-        if row is None:
-            raise KeyError(run_id)
-        usage = json_load(row["usage_json"])
-        usage["calls"] = max(0, int(usage.get("calls", 0)) + calls)
-        usage["tokens"] = max(0, int(usage.get("tokens", 0)) + tokens)
-        usage["cpu_seconds"] = max(0, int(usage.get("cpu_seconds", 0)) + cpu_seconds)
-        actual_models = json_load(row["actual_models_json"])
-        if model and model not in actual_models:
-            actual_models.append(model)
-        self.store.update_run(run_id, usage=usage, actual_models=actual_models)
+        self.store.add_usage(
+            run_id, calls=calls, tokens=tokens, cpu_seconds=cpu_seconds, model=model
+        )
 
     async def save_uploaded_csv(
         self,
@@ -663,7 +590,9 @@ class ResearchService:
     def _enqueue(self, run_id: str) -> None:
         if not self._started or self._queue is None:
             raise ServiceError("service_not_ready", "Research worker is not ready.", 503, True)
-        self._queue.put_nowait(run_id)
+        if run_id not in self._enqueued:
+            self._queue.put_nowait(run_id)
+            self._enqueued.add(run_id)
 
 
 def json_load(value: str | None) -> Any:

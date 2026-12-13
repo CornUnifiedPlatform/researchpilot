@@ -6,7 +6,8 @@
 
 ## Overview
 
-ResearchPilot uses React, TypeScript and Vite for a Chinese research workbench.
+ResearchPilot uses React 18, TypeScript, Vite and source-owned shadcn/Radix
+components with Tailwind for a Chinese research workbench.
 The project-specific contract below is authoritative; the older generic guides
 remain bootstrap scaffolding.
 
@@ -14,6 +15,8 @@ remain bootstrap scaffolding.
 
 Read [Workbench contracts](./workbench-contracts.md), the backend research
 contract, and the shared cross-layer guide before changing API consumers.
+Task settings and selected review stages are defined in
+[Task settings](../backend/task-settings.md).
 
 ## Quality Check
 

@@ -1,0 +1,49 @@
+{
+  "id": "research-workflow-redesign",
+  "name": "research-workflow-redesign",
+  "title": "AutoResearchClaw-aligned research workflow and publication deliverables",
+  "description": "Rebuild ResearchPilot around the AutoResearchClaw research stages, automatic or per-stage human approval, publication-quality PDF deliverables, and independent frontend/backend contracts.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "corn",
+  "assignee": "corn",
+  "createdAt": "2026-10-18",
+  "completedAt": "2026-10-18",
+  "branch": "feat/research-workflow-redesign",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "User explicitly requested systemd persistence, Trellis closeout and remote push. Both services are active/enabled; backend PID preserved. The single gpt-5.6-terra/xhigh study continues independently. No completed new paper or scientific quality parity is claimed; extra comparator/manual runs remain stopped.",
+  "meta": {
+    "closeout": {
+      "requested_by_user": true,
+      "branch": "feat/research-workflow-redesign",
+      "persistent_services": [
+        "researchpilot-api.service",
+        "researchpilot-frontend.service"
+      ],
+      "continuing_research_run": "22c963d8e2ff4a06953a1298b26df3fd",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "xhigh",
+      "scientific_result": "ongoing; no completed new paper or quality-parity claim",
+      "extra_paid_trials": "not resumed",
+      "local_checks": {
+        "pytest_passed": 376,
+        "docker_opt_in_skipped": 20,
+        "ruff": "passed",
+        "frontend_build_and_types": "passed",
+        "systemd_units": "verified",
+        "public_http": "200",
+        "configured_secret_scan": "no matches"
+      }
+    }
+  }
+}

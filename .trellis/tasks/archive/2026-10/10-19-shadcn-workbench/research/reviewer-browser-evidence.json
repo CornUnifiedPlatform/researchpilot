@@ -1,0 +1,13 @@
+{
+  "mobile_drawer_create_escape_focus": "打开导航",
+  "api_mutations": [],
+  "stage_color": "rgb(153, 98, 20)",
+  "tab_transition": "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to",
+  "legacy_markdown_pdf_label": "尚未生成 PDF",
+  "collapsed_sidebar": {
+    "outer": 74,
+    "inner": 58,
+    "mainX": 80
+  },
+  "collapsed_brand_text_hidden": true
+}

@@ -1,0 +1,1270 @@
+{
+  "repository": "https://github.com/aiming-lab/AutoResearchClaw",
+  "commit": "be4ba4755bf1b52220f25e13b2293b5956590070",
+  "version": "0.5.0",
+  "distribution_version": "0.5.0+researchpilot.1",
+  "archive_sha256": "d09e6654177273a4f9dca208b2787c04c6d0b77a703b953ea7e7e11206b3e9fd",
+  "manifest_self_hash_excluded": "researchclaw/upstream.json",
+  "files": [
+    {
+      "path": "researchclaw/PATCHES.md",
+      "upstream_sha256": null,
+      "local_sha256": "50dea5274f5583bcf4cc456d9a68d83bc6130b30e64208df358397919994a018",
+      "status": "added"
+    },
+    {
+      "path": "researchclaw/__init__.py",
+      "upstream_sha256": "594ee89b56128f772ffb0632fdd3b2ebdf06b8fc7470c903e7eb16bf1e0204bf",
+      "local_sha256": "594ee89b56128f772ffb0632fdd3b2ebdf06b8fc7470c903e7eb16bf1e0204bf",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/adapters.py",
+      "upstream_sha256": "fcd4bf3b27b68d882c9bb140bd8b937e07f5792553847e162581d9088e88fb93",
+      "local_sha256": "fcd4bf3b27b68d882c9bb140bd8b937e07f5792553847e162581d9088e88fb93",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/__init__.py",
+      "upstream_sha256": "641f6b3ca9b61ca55836680d4066e35e7e50aa44ffb05ebad771d9298ac09c5d",
+      "local_sha256": "641f6b3ca9b61ca55836680d4066e35e7e50aa44ffb05ebad771d9298ac09c5d",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/base.py",
+      "upstream_sha256": "8e4583f5ea31eeb5f41bada3cb1455f275fa9794142735a17e8adcf7953f9e12",
+      "local_sha256": "8e4583f5ea31eeb5f41bada3cb1455f275fa9794142735a17e8adcf7953f9e12",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/benchmark_agent/__init__.py",
+      "upstream_sha256": "0c92386c7cc7a1ca257a9723cbfa4a14162e825cb8db5f572c1fb67cabbde714",
+      "local_sha256": "0c92386c7cc7a1ca257a9723cbfa4a14162e825cb8db5f572c1fb67cabbde714",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/benchmark_agent/acquirer.py",
+      "upstream_sha256": "579e66f3367a732a38069dace7ea00f4311e156081c298a2b4420ebf78e910c3",
+      "local_sha256": "579e66f3367a732a38069dace7ea00f4311e156081c298a2b4420ebf78e910c3",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/benchmark_agent/orchestrator.py",
+      "upstream_sha256": "1120e581ec341ca96ef624eed639c9821c9f5bbd27146c5f9b61c426399f76f2",
+      "local_sha256": "1120e581ec341ca96ef624eed639c9821c9f5bbd27146c5f9b61c426399f76f2",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/benchmark_agent/selector.py",
+      "upstream_sha256": "5e4a8a1af1af245d5801a260a579f0668ffa2092052b1926f8ccac4ffae23ffe",
+      "local_sha256": "5e4a8a1af1af245d5801a260a579f0668ffa2092052b1926f8ccac4ffae23ffe",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/benchmark_agent/surveyor.py",
+      "upstream_sha256": "e7946a0e281c113b70b308b011a936d1579fe71b587065fe2d5ac3d520181bc9",
+      "local_sha256": "e7946a0e281c113b70b308b011a936d1579fe71b587065fe2d5ac3d520181bc9",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/benchmark_agent/validator.py",
+      "upstream_sha256": "de91afc4a0c55f2d9b1603d23c284eb1d4cde54a494bd903227f753370a10c91",
+      "local_sha256": "de91afc4a0c55f2d9b1603d23c284eb1d4cde54a494bd903227f753370a10c91",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/code_searcher/__init__.py",
+      "upstream_sha256": "b00503dd7495e8b91890c482b2778916f9d5f3b9771ddaa0c32fd65eadefba9e",
+      "local_sha256": "b00503dd7495e8b91890c482b2778916f9d5f3b9771ddaa0c32fd65eadefba9e",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/code_searcher/agent.py",
+      "upstream_sha256": "4ae02488c7757c079ddceb840f9e9b7deb9a49ede842a5e479fb75315aacd396",
+      "local_sha256": "4ae02488c7757c079ddceb840f9e9b7deb9a49ede842a5e479fb75315aacd396",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/code_searcher/cache.py",
+      "upstream_sha256": "08361189e2f6ef2029387af855773e6db8c42966eb6b02f853cd3d761694e8c8",
+      "local_sha256": "08361189e2f6ef2029387af855773e6db8c42966eb6b02f853cd3d761694e8c8",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/code_searcher/github_client.py",
+      "upstream_sha256": "391fb7bb1d8de3316e15b81496fde2f405540850886cbd4bac35e16eee592ea2",
+      "local_sha256": "391fb7bb1d8de3316e15b81496fde2f405540850886cbd4bac35e16eee592ea2",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/code_searcher/pattern_extractor.py",
+      "upstream_sha256": "a61febdf17f3081c36820ba58ca6b86d8ccdf6fbe5f83dd1049b35e9945e3105",
+      "local_sha256": "a61febdf17f3081c36820ba58ca6b86d8ccdf6fbe5f83dd1049b35e9945e3105",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/code_searcher/query_gen.py",
+      "upstream_sha256": "778dbcd3b13307f3968f2bfa3f796452862cb20a10ea60760b957079992fc266",
+      "local_sha256": "778dbcd3b13307f3968f2bfa3f796452862cb20a10ea60760b957079992fc266",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/__init__.py",
+      "upstream_sha256": "ab96848fb8fe011d7d1d3041976308edcdd62aebe3bd7fcd806eba90ab48853b",
+      "local_sha256": "ab96848fb8fe011d7d1d3041976308edcdd62aebe3bd7fcd806eba90ab48853b",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/codegen.py",
+      "upstream_sha256": "0ee9739d724df11193d2723b151640bb53605f770de92bfc7e4edac4929a9692",
+      "local_sha256": "0ee9739d724df11193d2723b151640bb53605f770de92bfc7e4edac4929a9692",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/critic.py",
+      "upstream_sha256": "50303f08c4ddebec342464c83f15c389f639a38a24df1165b2d930436aad5dc4",
+      "local_sha256": "50303f08c4ddebec342464c83f15c389f639a38a24df1165b2d930436aad5dc4",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/decision.py",
+      "upstream_sha256": "0f5b3e00a2bdd6a6a608f4f412f4c053dd5a68f68ea8385593f3a1f3bbdfbab0",
+      "local_sha256": "0f5b3e00a2bdd6a6a608f4f412f4c053dd5a68f68ea8385593f3a1f3bbdfbab0",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/integrator.py",
+      "upstream_sha256": "81cbea6cbf278ab5c12ec202daed1f6926e9cad2e42e55d75798e112f0a9da81",
+      "local_sha256": "e4790f9f2d72440e5de320ba0827883ca2c55825add5bf17466e98048bee6ed2",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/orchestrator.py",
+      "upstream_sha256": "34c6a16344c65de53317d95a601465301d9e422c54212ddeeba47fcd7194d427",
+      "local_sha256": "458a1da7eadec2134ddf7338b009f007a1af7858e7dc6a72157402f0bb540cc8",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/planner.py",
+      "upstream_sha256": "6e7522124953d30d13d6eb8ccdd78cf83b59dd07ea9b4f357840059fd28e2c2f",
+      "local_sha256": "6e7522124953d30d13d6eb8ccdd78cf83b59dd07ea9b4f357840059fd28e2c2f",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/renderer.py",
+      "upstream_sha256": "06871a6f554e597c765c9a7ea72b5f05aeef92fa8cf8baf9ea10e7b09b795ea8",
+      "local_sha256": "e3346c2fcbbfab69d9edc7280ce15a0fa651f29b1143ada76f9d603dbdf0e7d6",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/agents/figure_agent/style_config.py",
+      "upstream_sha256": "e784a675f9911afd042cabd852700e2addca3d7b2a04dca6ece261fc333a2543",
+      "local_sha256": "e784a675f9911afd042cabd852700e2addca3d7b2a04dca6ece261fc333a2543",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/config.py",
+      "upstream_sha256": "4603ad53f3420515395a9dbf1d0fbe434129665029ad6891d004de59528c1310",
+      "local_sha256": "aa41c5e56c1a0984286d364b78561709780f8bb9d718045bd4edfc5378c678ef",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/data/__init__.py",
+      "upstream_sha256": "330fc65f7ed9672e4a1eec10127148587d16a638b5e6c61220e2bfbba3be71f8",
+      "local_sha256": "330fc65f7ed9672e4a1eec10127148587d16a638b5e6c61220e2bfbba3be71f8",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/benchmark_knowledge.yaml",
+      "upstream_sha256": "cb15160beef0101c2a5a5eb482c074c69280a91fe95dad508e9d9c7f79c8eecd",
+      "local_sha256": "cb15160beef0101c2a5a5eb482c074c69280a91fe95dad508e9d9c7f79c8eecd",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/dataset_registry.yaml",
+      "upstream_sha256": "94b1f0242c1a4f8343400bcf4ef521a3296bb89ad79ca38f55e92c45c00a319b",
+      "local_sha256": "94b1f0242c1a4f8343400bcf4ef521a3296bb89ad79ca38f55e92c45c00a319b",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/docker_profiles.yaml",
+      "upstream_sha256": "4c8cd9fb0f94bd5337ff6fc534b363830169291edd350d9c34087e4b8350ce9b",
+      "local_sha256": "4c8cd9fb0f94bd5337ff6fc534b363830169291edd350d9c34087e4b8350ce9b",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/framework_docs/axolotl.md",
+      "upstream_sha256": "87a8baf94d26278dfa0e1253d5841f5df305d4e20684c3a89cb87ad966a64381",
+      "local_sha256": "87a8baf94d26278dfa0e1253d5841f5df305d4e20684c3a89cb87ad966a64381",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/framework_docs/llamafactory.md",
+      "upstream_sha256": "4285a319934cdeea5a244e235306f2230c25f6ad1dd6e2410f19f6e8cc529af6",
+      "local_sha256": "4285a319934cdeea5a244e235306f2230c25f6ad1dd6e2410f19f6e8cc529af6",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/framework_docs/peft.md",
+      "upstream_sha256": "b77ce475fdbc2eb0814e06b19c19fc516ef830f14cf024d4af071391412cbf3c",
+      "local_sha256": "b77ce475fdbc2eb0814e06b19c19fc516ef830f14cf024d4af071391412cbf3c",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/framework_docs/transformers_training.md",
+      "upstream_sha256": "af31ace471b04443daa8db2f1b3f9c66715374273e6cc4096ea2d518abc3c0af",
+      "local_sha256": "af31ace471b04443daa8db2f1b3f9c66715374273e6cc4096ea2d518abc3c0af",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/framework_docs/trl.md",
+      "upstream_sha256": "cbc196fde7b6336b2c1f841f857d76925aa5e03b08d01d24db9a6c4f7ea5e1d9",
+      "local_sha256": "cbc196fde7b6336b2c1f841f857d76925aa5e03b08d01d24db9a6c4f7ea5e1d9",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/data/seminal_papers.yaml",
+      "upstream_sha256": "4165e0d020a19f52f29f0bf9008f5432c312af2a3a6fc0d3b3ddc5db3bbaa410",
+      "local_sha256": "4165e0d020a19f52f29f0bf9008f5432c312af2a3a6fc0d3b3ddc5db3bbaa410",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/__init__.py",
+      "upstream_sha256": "9be0e6b131a11537e3b24bcace9793da0661f98fb06f262ef1cb2fabb6eae8f0",
+      "local_sha256": "9be0e6b131a11537e3b24bcace9793da0661f98fb06f262ef1cb2fabb6eae8f0",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/__init__.py",
+      "upstream_sha256": "7751a87535419032ad145d074c237b31b2148063ec737b2afdf07d625c5b1cf7",
+      "local_sha256": "7751a87535419032ad145d074c237b31b2148063ec737b2afdf07d625c5b1cf7",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/biology.py",
+      "upstream_sha256": "5f1ba0f11d50eaba02d4e681269282ebee4ebaa125e3e12a8ba9986d2793d872",
+      "local_sha256": "5f1ba0f11d50eaba02d4e681269282ebee4ebaa125e3e12a8ba9986d2793d872",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/chemistry.py",
+      "upstream_sha256": "505990e2c662d78f6486d30a7be64cf3b5b50922e07fd3e2da9e1d5eebd32c99",
+      "local_sha256": "505990e2c662d78f6486d30a7be64cf3b5b50922e07fd3e2da9e1d5eebd32c99",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/economics.py",
+      "upstream_sha256": "20c6c2a5d568312e9353b75ec76114ed8ee0ddcfe40da05fe4b60b7b907fb751",
+      "local_sha256": "20c6c2a5d568312e9353b75ec76114ed8ee0ddcfe40da05fe4b60b7b907fb751",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/generic.py",
+      "upstream_sha256": "797556df93cf71977552a5ab90879b5a7890238fdc0d42d5e463a82612b25510",
+      "local_sha256": "797556df93cf71977552a5ab90879b5a7890238fdc0d42d5e463a82612b25510",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/hep_ph.py",
+      "upstream_sha256": "382c259810ba63046d70c537c68681ac41ad8889be5b01d2f3a11cfd9dd314b5",
+      "local_sha256": "382c259810ba63046d70c537c68681ac41ad8889be5b01d2f3a11cfd9dd314b5",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/math.py",
+      "upstream_sha256": "063e8593c3a2fa1fc20a8791030f7f7edcf5ecd99b94654bfd61ff7ce98a1910",
+      "local_sha256": "063e8593c3a2fa1fc20a8791030f7f7edcf5ecd99b94654bfd61ff7ce98a1910",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/medical_observational.py",
+      "upstream_sha256": "fb2d8a79e55ef0c9098de77f4e76d203aac2f65459171b15035197fbf0c2684e",
+      "local_sha256": "fb2d8a79e55ef0c9098de77f4e76d203aac2f65459171b15035197fbf0c2684e",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/ml.py",
+      "upstream_sha256": "d8cef8a77223cc1c2c2086f890baf4e9c9348674b63430bf4901a60ac27664c3",
+      "local_sha256": "d8cef8a77223cc1c2c2086f890baf4e9c9348674b63430bf4901a60ac27664c3",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/neuroscience.py",
+      "upstream_sha256": "16da9862a1d885fc49c2fac5056b44bb5d58c72fada0e60aff44bafb3b113444",
+      "local_sha256": "16da9862a1d885fc49c2fac5056b44bb5d58c72fada0e60aff44bafb3b113444",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/physics.py",
+      "upstream_sha256": "324a8caf34a73a28369f649351a0f062f5599fb514a05689c9c223df9fff5537",
+      "local_sha256": "324a8caf34a73a28369f649351a0f062f5599fb514a05689c9c223df9fff5537",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/robotics.py",
+      "upstream_sha256": "76beec8eaf683d6da57ba6287bafe66a81375dc270282eae7c08d67f6a2dda3e",
+      "local_sha256": "76beec8eaf683d6da57ba6287bafe66a81375dc270282eae7c08d67f6a2dda3e",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/adapters/security.py",
+      "upstream_sha256": "704e3c7090fa809d49270a1f37a674af741c154befd9d8a379320ae1f09a85d9",
+      "local_sha256": "704e3c7090fa809d49270a1f37a674af741c154befd9d8a379320ae1f09a85d9",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/detector.py",
+      "upstream_sha256": "181f915227fcb6b0e97838dbc4711980faedd95829e914d7d58961ddf193178a",
+      "local_sha256": "181f915227fcb6b0e97838dbc4711980faedd95829e914d7d58961ddf193178a",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/experiment_schema.py",
+      "upstream_sha256": "7a586ba6c080eac5286899c782dc10ce94b74e5c1de56031e4ed42f678b59452",
+      "local_sha256": "7a586ba6c080eac5286899c782dc10ce94b74e5c1de56031e4ed42f678b59452",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/_example_custom.yaml.sample",
+      "upstream_sha256": "fae760713f7e971c13bdc614012200002a342f7cdd9e4423a39072c60c1cad3f",
+      "local_sha256": "fae760713f7e971c13bdc614012200002a342f7cdd9e4423a39072c60c1cad3f",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/_generic.yaml",
+      "upstream_sha256": "4d5fec38ff5299f8ed8b5ef36cf95c30cbaa606a849000c28464fa4c3ab01ef5",
+      "local_sha256": "4d5fec38ff5299f8ed8b5ef36cf95c30cbaa606a849000c28464fa4c3ab01ef5",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/biology_genomics.yaml",
+      "upstream_sha256": "721163b9c64f4d1e363eab9e57169d158e5cdbbc3a7ae718b3831c80325e0f32",
+      "local_sha256": "721163b9c64f4d1e363eab9e57169d158e5cdbbc3a7ae718b3831c80325e0f32",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/biology_metabolic.yaml",
+      "upstream_sha256": "5339805e0cb12678defbd455e26747f4845aa42b525b6317816add37e355181a",
+      "local_sha256": "5339805e0cb12678defbd455e26747f4845aa42b525b6317816add37e355181a",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/biology_protein.yaml",
+      "upstream_sha256": "7bc02b136c6b9e8988c37fd2239b897bfa6f6ae99747bb0358f7e4505c4a0990",
+      "local_sha256": "7bc02b136c6b9e8988c37fd2239b897bfa6f6ae99747bb0358f7e4505c4a0990",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/biology_singlecell.yaml",
+      "upstream_sha256": "20caf3ca2fc0953ab7a1dabc286e8402f470e0418716a117a9cc354a2c68b41c",
+      "local_sha256": "20caf3ca2fc0953ab7a1dabc286e8402f470e0418716a117a9cc354a2c68b41c",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/chemistry_molprop.yaml",
+      "upstream_sha256": "75371c608f31779280946e81e376d31ba2663c18362ad44b19156159dd508344",
+      "local_sha256": "75371c608f31779280946e81e376d31ba2663c18362ad44b19156159dd508344",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/chemistry_qm.yaml",
+      "upstream_sha256": "6b7a55c675330dda4953e8415c59984f0f83ef5641db9bbc829f6f272e67ad94",
+      "local_sha256": "6b7a55c675330dda4953e8415c59984f0f83ef5641db9bbc829f6f272e67ad94",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/clinical_sleep.yaml",
+      "upstream_sha256": "e2238b214b7fb3e71e1a47031815b286bd5985b8c979285a34d6b28382959f51",
+      "local_sha256": "e2238b214b7fb3e71e1a47031815b286bd5985b8c979285a34d6b28382959f51",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/economics_empirical.yaml",
+      "upstream_sha256": "3d0090964332d8b4fbefd753da032d1f8b2496117599efc64840d628b8097da7",
+      "local_sha256": "3d0090964332d8b4fbefd753da032d1f8b2496117599efc64840d628b8097da7",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/hep_ph.yaml",
+      "upstream_sha256": "69b66c8d64298b5e02e41adb139cc313bb155ea04db169f572d4a4d9c3db3eee",
+      "local_sha256": "69b66c8d64298b5e02e41adb139cc313bb155ea04db169f572d4a4d9c3db3eee",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/mathematics_numerical.yaml",
+      "upstream_sha256": "a863b3ed43fc4ece95ff452e5a92730a1a03c92b27ef2c948b0b44ce1d96ec6b",
+      "local_sha256": "a863b3ed43fc4ece95ff452e5a92730a1a03c92b27ef2c948b0b44ce1d96ec6b",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/mathematics_optimization.yaml",
+      "upstream_sha256": "623848154a7e4a78d8f2a1c7f1f2d8c6d07f523c807d64a6929d4b221d4a796e",
+      "local_sha256": "623848154a7e4a78d8f2a1c7f1f2d8c6d07f523c807d64a6929d4b221d4a796e",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/medical_observational.yaml",
+      "upstream_sha256": "0c5c6c7c36e7e1bf42581601dbf0061d30d5149990901d6e3fd1293cbdf0028d",
+      "local_sha256": "0c5c6c7c36e7e1bf42581601dbf0061d30d5149990901d6e3fd1293cbdf0028d",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/ml_compression.yaml",
+      "upstream_sha256": "a3ea650720d2b251b6bacb9564da6e847bb26ee96bd32cb7cacc144b09ded1a1",
+      "local_sha256": "a3ea650720d2b251b6bacb9564da6e847bb26ee96bd32cb7cacc144b09ded1a1",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/ml_generative.yaml",
+      "upstream_sha256": "d8523d1ee9ff0fe42a7abbbca0a8ea08d6ce2449d115e92c1b665a37a9eee9cb",
+      "local_sha256": "d8523d1ee9ff0fe42a7abbbca0a8ea08d6ce2449d115e92c1b665a37a9eee9cb",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/ml_generic.yaml",
+      "upstream_sha256": "9c245d14385bcb989a86f5d7f93feab75eb51359fd6c179850a4bd6fdbe63971",
+      "local_sha256": "9c245d14385bcb989a86f5d7f93feab75eb51359fd6c179850a4bd6fdbe63971",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/ml_graph.yaml",
+      "upstream_sha256": "9c63774f731ab9cfcf2f470766eb3ddab0f9c3ef4499582031bcbc3792e50ad1",
+      "local_sha256": "9c63774f731ab9cfcf2f470766eb3ddab0f9c3ef4499582031bcbc3792e50ad1",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/ml_nlp.yaml",
+      "upstream_sha256": "f66e16427f424768dc6c9c1156727515f18360741e4791a74c1f9ad2fd01f5b0",
+      "local_sha256": "f66e16427f424768dc6c9c1156727515f18360741e4791a74c1f9ad2fd01f5b0",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/ml_rl.yaml",
+      "upstream_sha256": "23fa62bb7f8b91501d5b6ab9035a4cdebb33db96ad4c57b511ed74f4526298af",
+      "local_sha256": "23fa62bb7f8b91501d5b6ab9035a4cdebb33db96ad4c57b511ed74f4526298af",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/ml_tabular.yaml",
+      "upstream_sha256": "86fe3381e9b22187ec27ed0b3e873c03a8b805223d0d74e396b3fc0de8aa3494",
+      "local_sha256": "86fe3381e9b22187ec27ed0b3e873c03a8b805223d0d74e396b3fc0de8aa3494",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/ml_vision.yaml",
+      "upstream_sha256": "ed8214e4bb568cde9541ca94ac996996381ad849fe897b5ae2f87293712f2d45",
+      "local_sha256": "ed8214e4bb568cde9541ca94ac996996381ad849fe897b5ae2f87293712f2d45",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/neuroscience_computational.yaml",
+      "upstream_sha256": "fc6da66787abccaa136ccbf6a4111d7074b76b50a828be23767dd4d619b9ca05",
+      "local_sha256": "fc6da66787abccaa136ccbf6a4111d7074b76b50a828be23767dd4d619b9ca05",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/neuroscience_imaging.yaml",
+      "upstream_sha256": "eb31fe3a3a4b99ce705b4b934abaa877a1ac007465fd1c9a4af4f45ddd682869",
+      "local_sha256": "eb31fe3a3a4b99ce705b4b934abaa877a1ac007465fd1c9a4af4f45ddd682869",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/physics_pde.yaml",
+      "upstream_sha256": "31d5efd5788e6d40a69623002836a44e6eb1f43630e8e3d0d08d8fab12c7f652",
+      "local_sha256": "31d5efd5788e6d40a69623002836a44e6eb1f43630e8e3d0d08d8fab12c7f652",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/physics_quantum.yaml",
+      "upstream_sha256": "884ea76a1698b0156ea6710399019d2bb770cfb025020f7ce9372fa52c2fd974",
+      "local_sha256": "884ea76a1698b0156ea6710399019d2bb770cfb025020f7ce9372fa52c2fd974",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/physics_simulation.yaml",
+      "upstream_sha256": "fecef014723290d79a08136dd66c0867cc15b2523dfdafc5e0b52256e319c899",
+      "local_sha256": "fecef014723290d79a08136dd66c0867cc15b2523dfdafc5e0b52256e319c899",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/robotics_control.yaml",
+      "upstream_sha256": "6df9ffa2b7e4baef72ee339f084c99d5fe43f44142c7a7f99550fefcd44e4da3",
+      "local_sha256": "6df9ffa2b7e4baef72ee339f084c99d5fe43f44142c7a7f99550fefcd44e4da3",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/security_detection.yaml",
+      "upstream_sha256": "04b5fe096efc7b988955bdac02f8e661ee7b8b2e2b5354f2ebcf2896e392ee77",
+      "local_sha256": "04b5fe096efc7b988955bdac02f8e661ee7b8b2e2b5354f2ebcf2896e392ee77",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/profiles/statistics_general.yaml",
+      "upstream_sha256": "da7ea4b122dd1a6feaa658db70cf1d0f0855c8130a84a5873a4dd221bfbf0d9f",
+      "local_sha256": "da7ea4b122dd1a6feaa658db70cf1d0f0855c8130a84a5873a4dd221bfbf0d9f",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/domains/prompt_adapter.py",
+      "upstream_sha256": "d00aaa4d28e437afe3fa8b24ea187181d65bdc2e61de8309d7501f66422b4abb",
+      "local_sha256": "d00aaa4d28e437afe3fa8b24ea187181d65bdc2e61de8309d7501f66422b4abb",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/experiment/__init__.py",
+      "upstream_sha256": "5e35705e8ea55060730fedf11234d3c12193e154c1b2eded23d976246ac3bd97",
+      "local_sha256": "fe879cc4ecd2f8a1072c3f05e552b0e2e46731da660ff149d52f1cd829f377dd",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/experiment/factory.py",
+      "upstream_sha256": "4251a6814b5a1bc288295b1884cb21d7db804b431eb1f3e5d304df8939c94ba1",
+      "local_sha256": "dd8eb5dac7ddef615bf348f0eed1f7e430a35545e05961f3d427934de0ed9968",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/experiment/repair.py",
+      "upstream_sha256": null,
+      "local_sha256": "0e801b359f5b2b7630064b2dc9877bfdd8eb7bd662121cb4d4b920d77ff3687c",
+      "status": "added"
+    },
+    {
+      "path": "researchclaw/experiment/sandbox.py",
+      "upstream_sha256": "a834a91bf2e87ad991c766559a742e655546ea24011f7ea2c77acad155d6367b",
+      "local_sha256": "2390a6c225e475c0cf64a8fb52737e9abc4bf9862c68e366cda925224e951f50",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/experiment/scoping.py",
+      "upstream_sha256": null,
+      "local_sha256": "977e2df7230c18050fb2355fc427a4ef081caa384ec7561648ce0bac3ab51891",
+      "status": "added"
+    },
+    {
+      "path": "researchclaw/experiment/selection.py",
+      "upstream_sha256": null,
+      "local_sha256": "6b464f41b99afad8265a6b797ab696558d1b160b3fe2c85e263794952e0f616b",
+      "status": "added"
+    },
+    {
+      "path": "researchclaw/experiment/validator.py",
+      "upstream_sha256": "8ad2d2dc7874e394b64db0c06e08914867510c0f68ef8806fe1289c2659c9464",
+      "local_sha256": "d05eca6bb336537f20e29b7822d8a6ba0d6448e591f0d7dc869479a5cb157cd3",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/experiment/visualize.py",
+      "upstream_sha256": "f30e7aab2d713c16ae7163f3776e1254aa96c315beb88f713314801b95fe9d3e",
+      "local_sha256": "f30e7aab2d713c16ae7163f3776e1254aa96c315beb88f713314801b95fe9d3e",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/facade.py",
+      "upstream_sha256": null,
+      "local_sha256": "e5a6255c04639a06bb9ccc2bfe4508f10f7d690c6dd02f7bd551dc79799b13b1",
+      "status": "added"
+    },
+    {
+      "path": "researchclaw/hardware.py",
+      "upstream_sha256": "7bc6ac3f92d1f534ed8e124089923a0aa01d720bf372b327ba6fe2291e6a605c",
+      "local_sha256": "dcfc3737f938a590854daadec7ffc19efae5ac02f75e6cf3321a1b90c12ea8b2",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/literature/__init__.py",
+      "upstream_sha256": "2c5b60ad6937708aaa8ea8f979353d6fdcdfc7264f2d795dba70d0d1bbda93d1",
+      "local_sha256": "2c5b60ad6937708aaa8ea8f979353d6fdcdfc7264f2d795dba70d0d1bbda93d1",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/literature/arxiv_client.py",
+      "upstream_sha256": "dfd08ff85029e0cecf9949f420c1dac1f8a66e3d19cf9c59a1e6f50837f26f2a",
+      "local_sha256": "dfd08ff85029e0cecf9949f420c1dac1f8a66e3d19cf9c59a1e6f50837f26f2a",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/literature/cache.py",
+      "upstream_sha256": "81d00f814c56d3fa18ea0b79a24dca066218a4e9dae046600a9ff2fdb249baad",
+      "local_sha256": "81d00f814c56d3fa18ea0b79a24dca066218a4e9dae046600a9ff2fdb249baad",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/literature/context.py",
+      "upstream_sha256": null,
+      "local_sha256": "3be9269a2f2309c1447ac0ab86f6166d208bec504507b92f0dd5462020d0a5f2",
+      "status": "added"
+    },
+    {
+      "path": "researchclaw/literature/models.py",
+      "upstream_sha256": "4621c6345d8fe27b4aeeddd48a1015902a849eb1871ac7a98c1b04e6a0fd0fa5",
+      "local_sha256": "4621c6345d8fe27b4aeeddd48a1015902a849eb1871ac7a98c1b04e6a0fd0fa5",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/literature/novelty.py",
+      "upstream_sha256": "02f2a661ed68b5940796c9dd6e9d25502d6f921bed216f04214e490e555b5a6e",
+      "local_sha256": "02f2a661ed68b5940796c9dd6e9d25502d6f921bed216f04214e490e555b5a6e",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/literature/openalex_client.py",
+      "upstream_sha256": "3447f840cd831a71d8c35438342784cd1102c931c3040642013cc329b3ad2fb3",
+      "local_sha256": "3447f840cd831a71d8c35438342784cd1102c931c3040642013cc329b3ad2fb3",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/literature/search.py",
+      "upstream_sha256": "639ff0abf4dfdd874997d7a19972c66d6f574999a84c71eb09b6b82987ca17f8",
+      "local_sha256": "639ff0abf4dfdd874997d7a19972c66d6f574999a84c71eb09b6b82987ca17f8",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/literature/semantic_scholar.py",
+      "upstream_sha256": "37ff363a116ecbbaae712d95a6e7f2cb22de6848f8d0be50c0803278dad0bd3b",
+      "local_sha256": "37ff363a116ecbbaae712d95a6e7f2cb22de6848f8d0be50c0803278dad0bd3b",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/literature/verify.py",
+      "upstream_sha256": "080c6736c71f9fd1c4f379afba165a60ca7db2054139e86719a04afed9484bf4",
+      "local_sha256": "080c6736c71f9fd1c4f379afba165a60ca7db2054139e86719a04afed9484bf4",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/llm/__init__.py",
+      "upstream_sha256": "b873ff1b0eb415ed7f0859ed72fad1c9bc645e9841ebed52de5cd2e3a58c95ca",
+      "local_sha256": "cf798edb79f7df46d80c1e2afadd08036112ba1cc7b953f0d0bfdc276baa6a25",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/llm/client.py",
+      "upstream_sha256": "5ddff1b8625cd25aa1d512a7d257a074db824eea7f07cac1194146ed8eca0b84",
+      "local_sha256": "7a4623a987b52288c21fcc1bd430b8958be6a9bfbe818972126d458b0f6a6813",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/__init__.py",
+      "upstream_sha256": "37ad43dcbe9c449645dbd33624318ca64101ae64eb8916fa472552dd00d56257",
+      "local_sha256": "37ad43dcbe9c449645dbd33624318ca64101ae64eb8916fa472552dd00d56257",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/_domain.py",
+      "upstream_sha256": "4b9c36b6aedd9a8e3a916d26873d4d118632c482dba4e4fba02f5cb6a680fc2e",
+      "local_sha256": "4b9c36b6aedd9a8e3a916d26873d4d118632c482dba4e4fba02f5cb6a680fc2e",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/_helpers.py",
+      "upstream_sha256": "bc28cf3aa6738bedd373e80aba920087e1ae9ed4dc8b180da8996f0552060ea0",
+      "local_sha256": "1fc70366c191843a26bf11952e4e64d2d71de9b20eb67b93728f87b410d9161f",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/code_agent.py",
+      "upstream_sha256": "6d9c27a2912eea31250e4790b47fd52ed552c698991f63874cca63bbb97d9aba",
+      "local_sha256": "a53c4da718f352d8860fe44e69b105a65ed59788699a70cb61cee8a550b4e0a2",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/contracts.py",
+      "upstream_sha256": "97476afe65b0274ac9e22595c326583d893075da520dfbc831a4eabbae92806c",
+      "local_sha256": "97476afe65b0274ac9e22595c326583d893075da520dfbc831a4eabbae92806c",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/debate.py",
+      "upstream_sha256": "2af393d38b5d3189b660fa3f85752600c33a06bc7f6fea5f283d3feccb5ecf0f",
+      "local_sha256": "2af393d38b5d3189b660fa3f85752600c33a06bc7f6fea5f283d3feccb5ecf0f",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/paper_verifier.py",
+      "upstream_sha256": "aaef0c9cf156f158f80aa496a685ae9df2c3765116ff9a2383abba7273d90b75",
+      "local_sha256": "aaef0c9cf156f158f80aa496a685ae9df2c3765116ff9a2383abba7273d90b75",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/requirements_judge.py",
+      "upstream_sha256": "d125ec4de50a220b4189b93ebe0883513180f55e59bc5d05df9979cfbc0d1f6f",
+      "local_sha256": "d125ec4de50a220b4189b93ebe0883513180f55e59bc5d05df9979cfbc0d1f6f",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/__init__.py",
+      "upstream_sha256": "44872b8548e2183c08e3ea6791e66bad8d2de0f71add914e7ebbc84b32c3f169",
+      "local_sha256": "44872b8548e2183c08e3ea6791e66bad8d2de0f71add914e7ebbc84b32c3f169",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_analysis.py",
+      "upstream_sha256": "e3efc135ec969ce364879fc3547296a35fc7a9b9092bdd31ed79d32a8565c1e8",
+      "local_sha256": "7069944e02df7650b7cc5e88afd83ecfe53f800c1bab2ee86d5c74d1f2b9fe3a",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_code_generation.py",
+      "upstream_sha256": "77ed795c3e4b953a5c1e5dc73531bec38faf13e1067fd2deed42ad94506aa3c3",
+      "local_sha256": "01e6b90eacb1df06bf1b47068b640ac22b653fbad0d72f0f665053cb8b7a4859",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_execution.py",
+      "upstream_sha256": "c765d6c397a1dcb4b816b83bee72affc0e1021f67e7ea4102c10e3bdb8e9373a",
+      "local_sha256": "42f8a9221a1d8f61e3af5cd2887a930010a8b06fee9ffccd54225b1fc9bbf31a",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_experiment_design.py",
+      "upstream_sha256": "2e678e51531cbbef94f9cfb387cf13e623881cd8d5fe4d772af19dd101264af7",
+      "local_sha256": "36dd438749135b638c0fcc08cfd70a35274a12fe12a6775ab6aa270965b65d38",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_literature.py",
+      "upstream_sha256": "f3bd5275bb3842d38c088abe2e18abf3b836d544d6324a1e75352a72bda51875",
+      "local_sha256": "989510d2068cf2bf13cb05ea6bc674a1679f8025ff3160666548fb4ff9abe40f",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_paper_writing.py",
+      "upstream_sha256": "de3a4dd6b33579fef9c4994b45f5055aad4e026e8a4509ebd560684210eae0c9",
+      "local_sha256": "c4345f4b99e8259c4d5f65e741a21a9a66528fba34f34735e719d52aede094dd",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_review_publish.py",
+      "upstream_sha256": "4678c6ff5fae897dc74329623d04deffa5a0b042d76d0b6e99e855f52e80c062",
+      "local_sha256": "bea821c800c87839fdac698d86978930658f947f32d42a70159c57d3359a6dfc",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_synthesis.py",
+      "upstream_sha256": "b2b44c7dca32e69dc875abecc5162e55bd6727438200cadb7d5af9d2c575f5a5",
+      "local_sha256": "38ff5938c0ca763911f4175b4b55fc84cb8e02dd328158a35d477835e09591d5",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/pipeline/stage_impls/_topic.py",
+      "upstream_sha256": "4f72985bba6a7a113af2ec80519827d853adda9892288ebc5f6577c4695b2e12",
+      "local_sha256": "4f72985bba6a7a113af2ec80519827d853adda9892288ebc5f6577c4695b2e12",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/stages.py",
+      "upstream_sha256": "a1af5ea6d6e69790cc6998fc886469b97847e9c924aac9f48e482a87057756d7",
+      "local_sha256": "a1af5ea6d6e69790cc6998fc886469b97847e9c924aac9f48e482a87057756d7",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/tournament.py",
+      "upstream_sha256": "fda26548e412cebebf004b3ac63d68fe07a7a3ebc653fd372cb9ae64ca2a773c",
+      "local_sha256": "fda26548e412cebebf004b3ac63d68fe07a7a3ebc653fd372cb9ae64ca2a773c",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/pipeline/verified_registry.py",
+      "upstream_sha256": "d05cb1daebcf00b8d59534c6f5f3a9f30145953427804a2071ed3626fca9ca2b",
+      "local_sha256": "ef9ed8a61436f710fe62651874d2b60e898e9c7cc90088f80e5a96de5fc223b1",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/ports.py",
+      "upstream_sha256": null,
+      "local_sha256": "b42c5d586b126fdc3086962c4cb80568574b54c2b9a2cb60bfbfd61174ba63da",
+      "status": "added"
+    },
+    {
+      "path": "researchclaw/prompts/__init__.py",
+      "upstream_sha256": "de6f714669a1a5942e2d7963b5b6ef8cc39622a91c5b7ce73c5b91721f9b3405",
+      "local_sha256": "de6f714669a1a5942e2d7963b5b6ef8cc39622a91c5b7ce73c5b91721f9b3405",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/prompts/biology.py",
+      "upstream_sha256": "91217f5c4b3515479c44932904ca3695870eb12493c4fd9747e619021938a40a",
+      "local_sha256": "25d5c0ccbd1322a36d269b1d4fbf3349993053e650919b2b793d6f3299ef3f28",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/prompts/hep.py",
+      "upstream_sha256": "617a0fce67708b175468e5237ac9518c032c50f68aa91e401f6aeb43f6d56b27",
+      "local_sha256": "6b524cd4b85e11fcc562e463324bf27ed609a2fe4a8e4c0ac82f88763137208e",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/prompts/manager.py",
+      "upstream_sha256": "65590330939fdf8d409fa467d0cda6b0a6583310d7cef44ddcc53fb9a21d1350",
+      "local_sha256": "65590330939fdf8d409fa467d0cda6b0a6583310d7cef44ddcc53fb9a21d1350",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/prompts/ml.py",
+      "upstream_sha256": "3b9c1b762e41632fea4990b8cd8e01e375c91c8d0884c98b7b5a427a5ef378de",
+      "local_sha256": "d15bd1c8205547ea6cbbfd8385fa2ec74576be5c460ede97afc85758afcd6a65",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/prompts/shared.py",
+      "upstream_sha256": "82795183642f207d3e4d0f04f9806fcbe33ad3d8be8dc1bf7426c5ffcf3d0852",
+      "local_sha256": "65a098398a06b50873b927a3293c5393b24c4846922b694dab3f3254e7acda7e",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/provenance.py",
+      "upstream_sha256": null,
+      "local_sha256": "280685960c6f2bd0823e6f1b62837df5c913446c45b7fe202acfc40c4eedf6f4",
+      "status": "added"
+    },
+    {
+      "path": "researchclaw/skills/__init__.py",
+      "upstream_sha256": "446bced9ad09e74116e7d83706e1dd89b71a16e28f4e6ad271830e2bffb03283",
+      "local_sha256": "446bced9ad09e74116e7d83706e1dd89b71a16e28f4e6ad271830e2bffb03283",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/__init__.py",
+      "upstream_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "local_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/domain/biology-biopython/SKILL.md",
+      "upstream_sha256": "82978a1df8d164a970d7bb015ed864e4fb23cf2620edfa406720665d78edaa35",
+      "local_sha256": "82978a1df8d164a970d7bb015ed864e4fb23cf2620edfa406720665d78edaa35",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/domain/chemistry-rdkit/SKILL.md",
+      "upstream_sha256": "7cae29200713ce057f25aad893aed11ed3f2398704d3970ef8d64c89185f66c3",
+      "local_sha256": "7cae29200713ce057f25aad893aed11ed3f2398704d3970ef8d64c89185f66c3",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/domain/cv-classification/SKILL.md",
+      "upstream_sha256": "c145ba7e17e1432f16d2ec6a4303ce2bbccc098b7b9ad929ea56d96e7b008412",
+      "local_sha256": "c145ba7e17e1432f16d2ec6a4303ce2bbccc098b7b9ad929ea56d96e7b008412",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/domain/cv-detection/SKILL.md",
+      "upstream_sha256": "587e33f4b82b802a66788ac477014ae189ebf66ab31ca956bbc7b6ab286c6644",
+      "local_sha256": "587e33f4b82b802a66788ac477014ae189ebf66ab31ca956bbc7b6ab286c6644",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/domain/nlp-alignment/SKILL.md",
+      "upstream_sha256": "0d1ba835ee18f83cfbbb953c0745adf1bcfa374dc8cdc35e28a302a5f59cbb5c",
+      "local_sha256": "0d1ba835ee18f83cfbbb953c0745adf1bcfa374dc8cdc35e28a302a5f59cbb5c",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/domain/nlp-pretraining/SKILL.md",
+      "upstream_sha256": "ce910d10f9678a4955e59ec232cf3d9cc4f33dcea41afbd96f5fb554a3fa06db",
+      "local_sha256": "ce910d10f9678a4955e59ec232cf3d9cc4f33dcea41afbd96f5fb554a3fa06db",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/domain/quantum-qiskit/SKILL.md",
+      "upstream_sha256": "d4c5ae63e1b4d2090e0e8ae7f22beb3d24bf00f95e4a470371dff1ccc6afa90b",
+      "local_sha256": "d4c5ae63e1b4d2090e0e8ae7f22beb3d24bf00f95e4a470371dff1ccc6afa90b",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/domain/rl-policy-optimization/SKILL.md",
+      "upstream_sha256": "2292f3b42fa250952e7b9b0f5bccd5fa5188d633d59c3986254499ad155a0a79",
+      "local_sha256": "2292f3b42fa250952e7b9b0f5bccd5fa5188d633d59c3986254499ad155a0a79",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/experiment/experimental-design/SKILL.md",
+      "upstream_sha256": "a7a531dc023eb6dfb1657df7f15ab058bd0a22f5437aafaf96af48bea4f44702",
+      "local_sha256": "a7a531dc023eb6dfb1657df7f15ab058bd0a22f5437aafaf96af48bea4f44702",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/experiment/hypothesis-formulation/SKILL.md",
+      "upstream_sha256": "9f8f83a882b5b0ea8680188faf1f4c1fa9b6275a8020549b7d1a705d0b665246",
+      "local_sha256": "9f8f83a882b5b0ea8680188faf1f4c1fa9b6275a8020549b7d1a705d0b665246",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/experiment/literature-search/SKILL.md",
+      "upstream_sha256": "a49eec3ab66617803803aeb6670eb2597fb13842c5368076007bf7112777310b",
+      "local_sha256": "a49eec3ab66617803803aeb6670eb2597fb13842c5368076007bf7112777310b",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/experiment/meta-analysis/SKILL.md",
+      "upstream_sha256": "4b60b49aedec7693ba09d8525bf87f3ec30bbaa9b551c2a10b58f7ddc6f1c990",
+      "local_sha256": "4b60b49aedec7693ba09d8525bf87f3ec30bbaa9b551c2a10b58f7ddc6f1c990",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/experiment/scientific-visualization/SKILL.md",
+      "upstream_sha256": "07ae48cf917af7767e8c2da7a312ba17928cf8d45a596f85be4f8e8c9a08d8d1",
+      "local_sha256": "07ae48cf917af7767e8c2da7a312ba17928cf8d45a596f85be4f8e8c9a08d8d1",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/experiment/scientific-writing/SKILL.md",
+      "upstream_sha256": "d744442c5165050a7fdb76abee24127de765ae96dc32f13bc8b3f576ab059359",
+      "local_sha256": "d744442c5165050a7fdb76abee24127de765ae96dc32f13bc8b3f576ab059359",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/experiment/statistical-reporting/SKILL.md",
+      "upstream_sha256": "95e9d1bfbcc2627db8160d86497807b613e70664e8be04099af1708aa41c9be3",
+      "local_sha256": "95e9d1bfbcc2627db8160d86497807b613e70664e8be04099af1708aa41c9be3",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/experiment/systematic-review/SKILL.md",
+      "upstream_sha256": "812ad3e141415028d34eb9170bebdc4d084576d093f0343fec28f7c40e59562c",
+      "local_sha256": "812ad3e141415028d34eb9170bebdc4d084576d093f0343fec28f7c40e59562c",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/tooling/data-loading/SKILL.md",
+      "upstream_sha256": "75ae857593ba0f548f1942c540d07c22693398b6386a406c8700ccecf73508f9",
+      "local_sha256": "75ae857593ba0f548f1942c540d07c22693398b6386a406c8700ccecf73508f9",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/tooling/distributed-training/SKILL.md",
+      "upstream_sha256": "2a6628325fd1cf206aa60fe54f91139b69b85542955a4adfa9f0dcfebf5b1541",
+      "local_sha256": "2a6628325fd1cf206aa60fe54f91139b69b85542955a4adfa9f0dcfebf5b1541",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/tooling/mixed-precision/SKILL.md",
+      "upstream_sha256": "9ffaa35a1be36eb25d639e8bb9614d4335aa215489ceb9af8c22c8a051108fd5",
+      "local_sha256": "9ffaa35a1be36eb25d639e8bb9614d4335aa215489ceb9af8c22c8a051108fd5",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/builtin/tooling/pytorch-training/SKILL.md",
+      "upstream_sha256": "baa9218ea6875944ebf603e035bf057c5262788e5e5a77076c78a66853750fc1",
+      "local_sha256": "baa9218ea6875944ebf603e035bf057c5262788e5e5a77076c78a66853750fc1",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/loader.py",
+      "upstream_sha256": "142ca48d146a0cd4a782242ae8ff30866333f1c2acccac6c0cf2724f463fb0c5",
+      "local_sha256": "142ca48d146a0cd4a782242ae8ff30866333f1c2acccac6c0cf2724f463fb0c5",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/matcher.py",
+      "upstream_sha256": "945c06d76fb33df25b3ce821ab34558eccadff54d59b2d4a0ba89194a705da69",
+      "local_sha256": "945c06d76fb33df25b3ce821ab34558eccadff54d59b2d4a0ba89194a705da69",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/registry.py",
+      "upstream_sha256": "0974a36179d626e8f76cca7540c7d910a90a1202fd3bbd68c977f2c2461f9fc4",
+      "local_sha256": "0974a36179d626e8f76cca7540c7d910a90a1202fd3bbd68c977f2c2461f9fc4",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/skills/schema.py",
+      "upstream_sha256": "5bf5930a36266d8eaf8f9ec79d5debd7d8d38227073a15204e980576f81d731d",
+      "local_sha256": "5bf5930a36266d8eaf8f9ec79d5debd7d8d38227073a15204e980576f81d731d",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/__init__.py",
+      "upstream_sha256": "ab799bbf9c17c9de5090e87db8a3c04b83aff6934674e182ecb161fd959e0a0a",
+      "local_sha256": "ab799bbf9c17c9de5090e87db8a3c04b83aff6934674e182ecb161fd959e0a0a",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/conference.py",
+      "upstream_sha256": "6eadd9ade08f81c14a8eb2e2cfe75d23e53706c86a5b5774e1a6f81266827982",
+      "local_sha256": "6eadd9ade08f81c14a8eb2e2cfe75d23e53706c86a5b5774e1a6f81266827982",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/converter.py",
+      "upstream_sha256": "f53bb6c10e790613c090f6af38a4dcc8a8b66fd16aa509138339af12c5209c9d",
+      "local_sha256": "f53bb6c10e790613c090f6af38a4dcc8a8b66fd16aa509138339af12c5209c9d",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/results_table_builder.py",
+      "upstream_sha256": "3286a69ac052e39601a4dd1ff6bfc9b8485af5689e880ad5268d5dcc2fa279ca",
+      "local_sha256": "029396ac19925f88e705172571d91c10013d86f7f076b32a460ab80d35bcecba",
+      "status": "patched"
+    },
+    {
+      "path": "researchclaw/templates/styles/iclr_2025/iclr2025_conference.bst",
+      "upstream_sha256": "8d4899622b480d4a24af6aa223bf92585f8c905622bfa1779209de01a86bac70",
+      "local_sha256": "8d4899622b480d4a24af6aa223bf92585f8c905622bfa1779209de01a86bac70",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/iclr_2025/iclr2025_conference.sty",
+      "upstream_sha256": "64da887cd971e8841031a73c88b70d9de47354a31605a795b5fa137388dec340",
+      "local_sha256": "64da887cd971e8841031a73c88b70d9de47354a31605a795b5fa137388dec340",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/iclr_2026/iclr2026_conference.bst",
+      "upstream_sha256": "b5e28ea7a33b75a5b95afd561da18ae15fedda8311a576e2be04fbc3aea0cbf3",
+      "local_sha256": "b5e28ea7a33b75a5b95afd561da18ae15fedda8311a576e2be04fbc3aea0cbf3",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/iclr_2026/iclr2026_conference.sty",
+      "upstream_sha256": "d9998f75296e1d162134c50fc62ceb5bbf7f8715d94bdc9365f99eeb16b2e520",
+      "local_sha256": "d9998f75296e1d162134c50fc62ceb5bbf7f8715d94bdc9365f99eeb16b2e520",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/icml_2025/icml2025.bst",
+      "upstream_sha256": "554e361ac16b92797177285071527cade855f428f6cf18ad6b3c5b8a921682a4",
+      "local_sha256": "554e361ac16b92797177285071527cade855f428f6cf18ad6b3c5b8a921682a4",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/icml_2025/icml2025.sty",
+      "upstream_sha256": "9cfb0ae5b5dffb569e850d76b140771644d4b4806d4b9a7179fc32ce28bb967a",
+      "local_sha256": "9cfb0ae5b5dffb569e850d76b140771644d4b4806d4b9a7179fc32ce28bb967a",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/icml_2026/icml2026.bst",
+      "upstream_sha256": "331e1619e84c53f7053c8b1733f348a2636f8d013cbaf62ef65d5948a0cc09af",
+      "local_sha256": "331e1619e84c53f7053c8b1733f348a2636f8d013cbaf62ef65d5948a0cc09af",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/icml_2026/icml2026.sty",
+      "upstream_sha256": "2f33e85169e5e9d94faabd78362ad45ebfc305f1739fee9d8894a3df1216f386",
+      "local_sha256": "2f33e85169e5e9d94faabd78362ad45ebfc305f1739fee9d8894a3df1216f386",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/neurips_2024/neurips_2024.sty",
+      "upstream_sha256": "8422e59a9d385ce8909a55e00c7aec97d09da76eda7d8dcabb3c790ba082f38f",
+      "local_sha256": "8422e59a9d385ce8909a55e00c7aec97d09da76eda7d8dcabb3c790ba082f38f",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/templates/styles/neurips_2025/neurips_2025.sty",
+      "upstream_sha256": "42a17c2e695c26794f78696fe98bae3428140da96f943df83244422e857eb167",
+      "local_sha256": "42a17c2e695c26794f78696fe98bae3428140da96f943df83244422e857eb167",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/utils/__init__.py",
+      "upstream_sha256": "07931baebe54c607896c1b7a26c372008f56e0ac6eecbebf1f872b626cc5ea1a",
+      "local_sha256": "07931baebe54c607896c1b7a26c372008f56e0ac6eecbebf1f872b626cc5ea1a",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/utils/sanitize.py",
+      "upstream_sha256": "ef8832b9fd1569776cb8f86e8f71a2db66bca5a321d406936373973d0424eb27",
+      "local_sha256": "ef8832b9fd1569776cb8f86e8f71a2db66bca5a321d406936373973d0424eb27",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/utils/thinking_tags.py",
+      "upstream_sha256": "1a2c3932291186e44cc0283cd44c8ce765e0cca52286903e91d6d0a93db6335d",
+      "local_sha256": "1a2c3932291186e44cc0283cd44c8ce765e0cca52286903e91d6d0a93db6335d",
+      "status": "unchanged"
+    },
+    {
+      "path": "researchclaw/worker.py",
+      "upstream_sha256": null,
+      "local_sha256": "03fc16adad5cdbfca193dee74ff6c9b065f57bb310d9a3d97fb12b20f34a2d94",
+      "status": "added"
+    }
+  ],
+  "excluded_upstream_files": [
+    "researchclaw/__main__.py",
+    "researchclaw/agents/figure_agent/nano_banana.py",
+    "researchclaw/assessor/__init__.py",
+    "researchclaw/assessor/comparator.py",
+    "researchclaw/assessor/rubrics.py",
+    "researchclaw/assessor/scorer.py",
+    "researchclaw/assessor/venue_recommender.py",
+    "researchclaw/calendar/__init__.py",
+    "researchclaw/calendar/data/conferences.yaml",
+    "researchclaw/calendar/deadlines.py",
+    "researchclaw/calendar/planner.py",
+    "researchclaw/calendar/reminder.py",
+    "researchclaw/cli.py",
+    "researchclaw/collaboration/__init__.py",
+    "researchclaw/collaboration/dedup.py",
+    "researchclaw/collaboration/publisher.py",
+    "researchclaw/collaboration/repository.py",
+    "researchclaw/collaboration/subscriber.py",
+    "researchclaw/copilot/__init__.py",
+    "researchclaw/copilot/branching.py",
+    "researchclaw/copilot/controller.py",
+    "researchclaw/copilot/feedback.py",
+    "researchclaw/copilot/modes.py",
+    "researchclaw/dashboard/__init__.py",
+    "researchclaw/dashboard/broadcaster.py",
+    "researchclaw/dashboard/collector.py",
+    "researchclaw/dashboard/metrics.py",
+    "researchclaw/docker/Dockerfile",
+    "researchclaw/docker/Dockerfile.biology",
+    "researchclaw/docker/Dockerfile.chemistry",
+    "researchclaw/docker/Dockerfile.economics",
+    "researchclaw/docker/Dockerfile.generic",
+    "researchclaw/docker/Dockerfile.math",
+    "researchclaw/docker/Dockerfile.physics",
+    "researchclaw/docker/entrypoint.sh",
+    "researchclaw/domains/deploy.py",
+    "researchclaw/evolution.py",
+    "researchclaw/evolution_aevolve.py",
+    "researchclaw/experiment/agentic_sandbox.py",
+    "researchclaw/experiment/biology_agent_sandbox.py",
+    "researchclaw/experiment/code_agent.py",
+    "researchclaw/experiment/colab_sandbox.py",
+    "researchclaw/experiment/collider_agent_sandbox.py",
+    "researchclaw/experiment/docker_sandbox.py",
+    "researchclaw/experiment/evaluators/__init__.py",
+    "researchclaw/experiment/evaluators/convergence.py",
+    "researchclaw/experiment/git_manager.py",
+    "researchclaw/experiment/harness_template.py",
+    "researchclaw/experiment/metrics.py",
+    "researchclaw/experiment/runner.py",
+    "researchclaw/experiment/ssh_sandbox.py",
+    "researchclaw/experiment/stat_agent_sandbox.py",
+    "researchclaw/feedback/FEEDBACK_ANALYSIS_PROMPT.md",
+    "researchclaw/health.py",
+    "researchclaw/hitl/__init__.py",
+    "researchclaw/hitl/adapters/__init__.py",
+    "researchclaw/hitl/adapters/cli_adapter.py",
+    "researchclaw/hitl/adapters/mcp_adapter.py",
+    "researchclaw/hitl/adapters/scripted_adapter.py",
+    "researchclaw/hitl/adapters/ws_adapter.py",
+    "researchclaw/hitl/branching.py",
+    "researchclaw/hitl/chat.py",
+    "researchclaw/hitl/checksums.py",
+    "researchclaw/hitl/claim_verifier.py",
+    "researchclaw/hitl/collaboration.py",
+    "researchclaw/hitl/config.py",
+    "researchclaw/hitl/context_manager.py",
+    "researchclaw/hitl/cost_guard.py",
+    "researchclaw/hitl/diff_view.py",
+    "researchclaw/hitl/editor.py",
+    "researchclaw/hitl/escalation.py",
+    "researchclaw/hitl/file_wait.py",
+    "researchclaw/hitl/hooks.py",
+    "researchclaw/hitl/intervention.py",
+    "researchclaw/hitl/learning.py",
+    "researchclaw/hitl/notify.py",
+    "researchclaw/hitl/presets.py",
+    "researchclaw/hitl/quality_predictor.py",
+    "researchclaw/hitl/session.py",
+    "researchclaw/hitl/smart_pause.py",
+    "researchclaw/hitl/store.py",
+    "researchclaw/hitl/summarizer.py",
+    "researchclaw/hitl/tui/__init__.py",
+    "researchclaw/hitl/tui/monitor.py",
+    "researchclaw/hitl/tui/panel.py",
+    "researchclaw/hitl/workshops/__init__.py",
+    "researchclaw/hitl/workshops/baseline.py",
+    "researchclaw/hitl/workshops/idea.py",
+    "researchclaw/hitl/workshops/paper.py",
+    "researchclaw/knowledge/__init__.py",
+    "researchclaw/knowledge/base.py",
+    "researchclaw/knowledge/graph/__init__.py",
+    "researchclaw/knowledge/graph/builder.py",
+    "researchclaw/knowledge/graph/entities.py",
+    "researchclaw/knowledge/graph/query.py",
+    "researchclaw/knowledge/graph/relations.py",
+    "researchclaw/knowledge/graph/visualizer.py",
+    "researchclaw/literature/trends.py",
+    "researchclaw/llm/acp_client.py",
+    "researchclaw/llm/anthropic_adapter.py",
+    "researchclaw/mcp/__init__.py",
+    "researchclaw/mcp/client.py",
+    "researchclaw/mcp/registry.py",
+    "researchclaw/mcp/server.py",
+    "researchclaw/mcp/tools.py",
+    "researchclaw/mcp/transport.py",
+    "researchclaw/memory/__init__.py",
+    "researchclaw/memory/decay.py",
+    "researchclaw/memory/embeddings.py",
+    "researchclaw/memory/experiment_memory.py",
+    "researchclaw/memory/ideation_memory.py",
+    "researchclaw/memory/retriever.py",
+    "researchclaw/memory/store.py",
+    "researchclaw/memory/writing_memory.py",
+    "researchclaw/metaclaw_bridge/__init__.py",
+    "researchclaw/metaclaw_bridge/config.py",
+    "researchclaw/metaclaw_bridge/lesson_to_skill.py",
+    "researchclaw/metaclaw_bridge/prm_gate.py",
+    "researchclaw/metaclaw_bridge/session.py",
+    "researchclaw/metaclaw_bridge/skill_feedback.py",
+    "researchclaw/metaclaw_bridge/stage_skill_map.py",
+    "researchclaw/overleaf/__init__.py",
+    "researchclaw/overleaf/conflict.py",
+    "researchclaw/overleaf/formatter.py",
+    "researchclaw/overleaf/sync.py",
+    "researchclaw/overleaf/watcher.py",
+    "researchclaw/pipeline/executor.py",
+    "researchclaw/pipeline/experiment_diagnosis.py",
+    "researchclaw/pipeline/experiment_repair.py",
+    "researchclaw/pipeline/opencode_bridge.py",
+    "researchclaw/pipeline/runner.py",
+    "researchclaw/project/__init__.py",
+    "researchclaw/project/idea_pool.py",
+    "researchclaw/project/manager.py",
+    "researchclaw/project/models.py",
+    "researchclaw/project/scheduler.py",
+    "researchclaw/quality.py",
+    "researchclaw/report.py",
+    "researchclaw/server/__init__.py",
+    "researchclaw/server/app.py",
+    "researchclaw/server/dialog/__init__.py",
+    "researchclaw/server/dialog/intents.py",
+    "researchclaw/server/dialog/router.py",
+    "researchclaw/server/dialog/session.py",
+    "researchclaw/server/middleware/__init__.py",
+    "researchclaw/server/middleware/auth.py",
+    "researchclaw/server/routes/__init__.py",
+    "researchclaw/server/routes/chat.py",
+    "researchclaw/server/routes/pipeline.py",
+    "researchclaw/server/routes/projects.py",
+    "researchclaw/server/routes/voice.py",
+    "researchclaw/server/websocket/__init__.py",
+    "researchclaw/server/websocket/events.py",
+    "researchclaw/server/websocket/manager.py",
+    "researchclaw/servers/__init__.py",
+    "researchclaw/servers/cloud_executor.py",
+    "researchclaw/servers/dispatcher.py",
+    "researchclaw/servers/monitor.py",
+    "researchclaw/servers/registry.py",
+    "researchclaw/servers/slurm_executor.py",
+    "researchclaw/servers/ssh_executor.py",
+    "researchclaw/templates/compiler.py",
+    "researchclaw/trends/__init__.py",
+    "researchclaw/trends/auto_topic.py",
+    "researchclaw/trends/daily_digest.py",
+    "researchclaw/trends/feeds.py",
+    "researchclaw/trends/opportunity_finder.py",
+    "researchclaw/trends/trend_analyzer.py",
+    "researchclaw/voice/__init__.py",
+    "researchclaw/voice/commands.py",
+    "researchclaw/voice/synthesizer.py",
+    "researchclaw/voice/transcriber.py",
+    "researchclaw/web/__init__.py",
+    "researchclaw/web/_ssrf.py",
+    "researchclaw/web/agent.py",
+    "researchclaw/web/crawler.py",
+    "researchclaw/web/pdf_extractor.py",
+    "researchclaw/web/scholar.py",
+    "researchclaw/web/search.py",
+    "researchclaw/wizard/__init__.py",
+    "researchclaw/wizard/quickstart.py",
+    "researchclaw/wizard/templates.py",
+    "researchclaw/wizard/validator.py",
+    "researchclaw/writing_guide.py"
+  ]
+}

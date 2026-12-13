@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/workbench-contracts.md", "reason": "Authoritative state, drafts, review and layout contracts"}
+{"file": ".trellis/spec/backend/task-settings.md", "reason": "Mode/review/budget mutation semantics"}
+{"file": ".trellis/spec/backend/workflow-v2.md", "reason": "Exact approvals and current scientific artifacts"}
+{"file": ".trellis/spec/backend/service-deployment.md", "reason": "Frontend-only safe rollout"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Data and state boundaries"}
+{"file": ".trellis/tasks/10-19-shadcn-workbench/research/shadcn-sources.md", "reason": "Official source, compatibility, license and CSS strategy"}
+{"file": ".trellis/tasks/10-19-shadcn-workbench/research/frontend-migration.md", "reason": "State invariants, control migration, scroll risks and browser coverage"}

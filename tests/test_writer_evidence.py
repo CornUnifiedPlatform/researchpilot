@@ -8,7 +8,11 @@ from researchpilot.storage import SQLiteStore
 
 def test_writer_reads_saved_reproduction_files_instead_of_current_environment(tmp_path: Path):
     store = SQLiteStore(Settings(project_root=tmp_path, data_dir=tmp_path / "data"))
-    run = store.create_run(RunCreate(topic="Compare classification on Wine"), "gpt-6-astra")
+    run = store.create_run(
+        RunCreate(topic="Compare classification on Wine", dataset="wine"),
+        "gpt-6-astra",
+        workflow_version="legacy-8-v1",
+    )
     directory = store.run_root(run.id) / "revisions/r1/experiment"
     directory.mkdir(parents=True)
     files = {

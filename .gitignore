@@ -24,7 +24,7 @@ dist/
 build/
 
 # Live research data, uploaded datasets, and local process state.
-data/
+/data/
 logs/
 *.log
 *.pid
@@ -54,3 +54,5 @@ test-results/
 # verified bundle and its manifest are the portable, versioned delivery.
 deliverables/demo/*/artifacts/
 deliverables/archive/
+deliverables/competition/
+deliverables/validation/ResearchPilot_*

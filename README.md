@@ -1,107 +1,89 @@
 # ResearchPilot
 
-ResearchPilot 是一个本机运行、可以人工介入的科研工作台。输入研究 Topic 后，系统会组织文献调研、研究设计、CPU 实验、结果分析、论文撰写和证据核查，并把过程与成果保存为可追溯的项目记录。
+ResearchPilot 是一个面向研究生和小型科研团队的科研智能体工作台。基于 **openJiuwen 0.1.19 Swarmflow** 执行多角色智能体协作，覆盖从课题立项、文献调研、研究假设、实验设计、隔离执行、数据分析、论文写作到同行评审与复现包交付的 23 个研究阶段，并支持研究者在关键节点随时介入审核与修改。
 
-首版聚焦公开或用户提供的表格分类数据。演示题目研究训练样本量和特征缺失对轻量分类模型表现及计算成本的影响；实验使用 scikit-learn 自带数据集，不需要 GPU 或实验数据下载。系统不会保证得到正向结果或新颖发现，实际结论以运行保存的测量数据为准。
+- **在线体验**：[https://researchpilot.us-sanjose2.xsms.eu.org/](https://researchpilot.us-sanjose2.xsms.eu.org/)
+- **开源仓库**：[https://github.com/CornUnifiedPlatform/researchpilot](https://github.com/CornUnifiedPlatform/researchpilot)
+- **参赛团队**：潮玉米的团队（首届 openJiuwen 智能体创新大赛）
 
-本次已用 `gpt-6-astra` 完成真实演示：72 次 CPU 测量、24 组结果汇总，以及可追溯的 KNN 基线介入。中文参赛 PPT、示例论文、实验成果包和验收记录见 [交付文件索引](deliverables/README.md)。自动证据评审通过数字一致性与引用身份检查，论文仍作为待人工审阅的草稿交付。
+## 核心特性
 
-## 本地启动
+1. **端到端 23 阶段科研闭环**：将一次研究划分为研究范围、文献与知识、综合与假设、实验设计、实验执行、分析与决策、论文写作与评审、质量核验与交付 8 大环节、23 个阶段，自动保存每个阶段的报告、中间产物与运行日志。
+2. **基于 openJiuwen Swarmflow 的多角色协同**：利用 `openjiuwen==0.1.19` 的 `run_swarmflow`、`DeepAgentSpec`、`WorkflowObserver`、`BudgetLedger`、`AbortSignal`、`InProcessMessager` 及 `Runner` 回调框架，统一调度文献分析、代码编写、数据分析、论文撰写与评审角色，实时同步进度、模型用量和重试诊断。
+3. **自动 / 手动混合运行与人工修订**：支持自动推进并在指定审核节点（如研究假设、实验设计、论文初稿）暂停确认，也支持全手动逐阶段审批；提出修改意见时可指定回退阶段，保留历史修订记录方便对比。
+4. **受限容器隔离执行**：生成的实验代码与 LaTeX 论文编译均在无网络、无密钥、资源受限的 Docker 容器中运行，避免污染宿主机环境。
+5. **结构化成果与一键复现包**：最终交付完整论文 PDF 以及配套源码、实验代码、原始数据、图表与清单：
+   ```text
+   paper.pdf
+   paper-source/
+   code/
+   data/
+   figures/
+   README.md
+   manifest.json
+   ```
 
-需要 Linux、Python 3.12、uv、Node.js 20+ 和 npm。首次运行前，在项目根目录创建 `.env`，仅填写本机使用的 OpenAI 兼容 API 地址和密钥：
+## 快速启动
+
+### 环境要求
+
+- Linux，Python 3.12+，[uv](https://docs.astral.sh/uv/)
+- Node.js 20+ 与 npm
+- Docker（用于运行受限实验与 LaTeX 编译镜像 `researchpilot-cpu:1`）
+- Poppler（`pdfinfo`、`pdftotext`）
+
+### 方式一：一键启动脚本
+
+```bash
+cp .env.example .env
+# 编辑 .env，填写你的模型服务地址 OPENAI_API 与密钥 API_KEY
+bash scripts/start_local.sh
+```
+
+### 方式二：分步手动启动
+
+1. 配置环境变量（复制 `.env.example` 为 `.env`）：
 
 ```dotenv
 OPENAI_API=https://your-provider.example/v1
 API_KEY=your-secret
 RESEARCHPILOT_MODEL=gpt-6-astra
+RESEARCHPILOT_REASONING_EFFORT=xhigh
 RESEARCHPILOT_DATA_DIR=./data
+RESEARCHPILOT_EXECUTION_IMAGE=researchpilot-cpu:1
 ```
 
-`OPENAI_API` 是服务端使用的 API 基地址，`API_KEY` 是服务端密钥；两者不会发送给浏览器或写入研究成果。密钥字段和值不要放进终端截图、PPT、日志或问题报告。
-
-安装后端依赖并启动 API：
+2. 安装依赖、构建执行镜像并启动后端：
 
 ```bash
 uv sync --python /usr/bin/python3 --extra dev
+docker build -t researchpilot-cpu:1 deploy/containers
 uv run researchpilot serve
 ```
 
-另开终端启动中文工作台：
+3. 启动前端工作台：
 
 ```bash
 npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-打开终端显示的本地 Vite 地址，通常是 `http://127.0.0.1:5173`。后端默认监听 `http://127.0.0.1:8000`。研究记录和文件保存在 `RESEARCHPILOT_DATA_DIR` 下；默认目录为项目根目录的 `data/`。
+启动后访问 `http://127.0.0.1:5173`（后端 API 默认 `http://127.0.0.1:8000`，健康检查 `GET /api/health`）。点击右上角「新建任务」即可直接选择内置的 3 个预设示例课题体验，或输入自定义研究问题与 CSV 数据。
 
-如果本机的 8000 端口已被占用，可让后端和前端代理都使用 8765：
+独立部署前端时可通过 `VITE_API_ORIGIN` 指定后端地址，后端通过 `RESEARCHPILOT_CORS_ORIGINS` 配置允许的跨域来源；使用 Vite 同源代理时设置 `RESEARCHPILOT_API_ORIGIN`。
 
-```bash
-uv run researchpilot serve --port 8765
-RESEARCHPILOT_API_ORIGIN=http://127.0.0.1:8765 npm --prefix frontend run dev
-```
+## openJiuwen 生态资产
 
-使用这个端口运行演示脚本时，也需指定 API 地址：
+项目沉淀了两个可独立复用、符合 openJiuwen Agentic Hub 规范的通用生态资产，位于 [ecosystem_assets/](ecosystem_assets/)：
 
-```bash
-uv run python scripts/run_demo.py --base-url http://127.0.0.1:8765 --model gpt-6-astra --cpu-only
-```
+- **Swarm Skill — [research-peer-review-swarm](ecosystem_assets/swarm-skills/research-peer-review-swarm/)**：多角色科研论文与实验证据对抗评审蜂群技能（方法评审员 + 证据与复现审计员 + 修订主席），附带可独立运行的数值/引用核验脚本。
+- **Skill — [reproducible-experiment-runner](ecosystem_assets/skills/reproducible-experiment-runner/)**：受限环境可复现实验执行与结构化指标核验技能，支持容器/隔离进程执行、超时控制、指标采集与 SHA-256 产物凭证生成。
 
-在当前 Linux 主机上长期运行后端时，使用 [systemd 服务配置](deploy/README.md) 设置自动重启和开机启动，避免终端会话结束后 API 停止、工作台请求返回 500。
+## 项目文档
 
-## 运行完整演示
-
-先启动后端。下面的命令会创建真实的模型驱动研究任务、执行本机 CPU 实验、等待完成并下载快照、单项产物和成果 ZIP：
-
-```bash
-uv run python scripts/run_demo.py --model gpt-6-astra --cpu-only
-```
-
-默认 Topic 是小样本和特征缺失对轻量分类的影响。`--output` 默认是 `deliverables/demo/`，每次运行会新建以 run ID 命名的子目录；其中包括 `run.json`、`artifact_manifest.json`、逐项下载的 `artifacts/`、`bundle.zip`，失败时还会保存脱敏后的 `diagnostics.json`。这条命令不会用固定样例或伪造结果替代真实运行。
-
-如果运行已由工作台或 API 创建，可用同一脚本跟进并导出，不会创建新运行：
-
-```bash
-uv run python scripts/run_demo.py --base-url http://127.0.0.1:8765 --run-id <run-id>
-```
-
-若之前留有 `diagnostics.json`，脚本会将其归档到 `diagnostics-history/`，保留旧失败记录。
-
-要在计划完成后提交一次有版本记录的研究方向修改，可使用：
-
-```bash
-uv run python scripts/run_demo.py \
-  --model gpt-6-astra \
-  --intervene "请保留当前数据和比较方法，在讨论中明确说明结果是描述性比较，不作显著性推断。"
-```
-
-计划阶段完成后，脚本会保存介入前快照，把这条意见作为新修订提交，并从研究计划重跑后续阶段。只有最终快照记录了实际生效的介入，脚本才报告成功。人工检查点的答复是另一种工作台操作。若修改未生效、模型、检索服务或研究流程失败，脚本会退出非零，并保留当前快照和诊断信息。
-
-运行交付核验：
-
-```bash
-uv run python scripts/verify_deliverables.py deliverables/demo/<run-id>
-```
-
-核验器会检查运行状态、阶段、文件校验和、ZIP 结构、论文引用与书目元数据、JSON/CSV 指标一致性、论文中是否出现实测结果、PDF 文件头尾及凭据泄露。没有成功编译 PDF 时会报告警告；存在但损坏的 PDF 属于错误。
-
-## 研究边界
-
-- 实验执行器只接受经过验证的分类实验配置，当前支持 wine、digits 和符合约束的用户 CSV；它不会执行模型生成的任意 shell 或 Python 代码。
-- 样本缺失通过可复现的合成 MCAR 掩码模拟。训练与测试划分、随机种子、预处理范围和结果摘要都会保存；重复使用测试集选择方案时必须在产物中披露。
-- 论文引用来自 OpenAlex 和 Crossref 等公开书目服务。元数据可验证论文身份，不等于系统读完全文，也不自动证明某个论断受到该论文支持。
-- PDF 取决于本机可用的排版工具链。即使 PDF 编译失败，Markdown、LaTeX、参考文献、实验代码和测量数据仍保留；失败原因会记录在运行产物中。
-- 研究 API 需要网络访问模型服务和公开书目服务；数据集和实验本身在本机运行。CPU、调用次数和 token 预算用于限制任务规模，不构成精确费用报价。
-
-## 架构与生态
-
-ResearchPilot 通过 `openjiuwen==0.1.19` 调用官方 Swarmflow 工作流运行时，以 JiuwenSwarm/WorkSwarm 使用的底层 openJiuwen 能力组织研究角色。ResearchPilot 自己负责持久运行状态、人工修改、事件、产物版本、科学实验工具和中文工作台；它没有启动或捆绑独立 WorkSwarm 桌面端和 IM 连接器。
-
-AutoResearchClaw、AI-Scientist-v3 和 Dr. Claw 的相关功能作为产品与流程设计参考。当前发行内容没有复制或分发这三个仓库的代码或界面资源。具体依赖与来源见 [第三方归属说明](THIRD_PARTY_NOTICES.md) 和 [架构说明](docs/architecture.md)。
-
-## 文档
-
-- [使用指南](docs/usage.md)：启动、运行、介入和查看成果
-- [架构说明](docs/architecture.md)：数据流、状态归属和边界
-- [竞赛材料](docs/competition/README.md)：项目介绍、归属和中文演示 PPT 生成
+- [使用指南](docs/usage.md)：任务启动、阶段审核、修改重做、暂停恢复与成果下载
+- [API 契约](docs/api.md)：REST 与 SSE 接口说明
+- [架构说明](docs/architecture.md)：前后端分层、openJiuwen Swarmflow 运行机制与容器隔离边界
+- [前端界面说明](docs/frontend-ui.md)：工作台组件与交互设计
+- [部署说明](deploy/README.md) 与 [执行镜像说明](deploy/containers/README.md)
+- [第三方归属与许可](THIRD_PARTY_NOTICES.md)：开源依赖与上游许可证声明

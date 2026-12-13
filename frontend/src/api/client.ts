@@ -1,12 +1,30 @@
 import type {
   ApiErrorBody,
+  BudgetLimits,
+  CommandResult,
+  StageDecision,
+  WorkflowCatalog,
   ArtifactRecord,
   DatasetUploadResult,
   HealthResponse,
   PublicConfig,
   ResearchEvent,
   RunSnapshot,
+  RunSettingsPatch,
 } from "./types";
+
+// VITE_API_ORIGIN is a public HTTP(S) backend origin, never a provider URL/key.
+const configuredOrigin = import.meta.env.VITE_API_ORIGIN?.trim();
+export function resolveApiUrl(path: string): string {
+  const origin = configuredOrigin || window.location.origin;
+  const base = new URL(origin);
+  if (!["http:", "https:"].includes(base.protocol)) throw new Error("研究服务地址必须使用 HTTP 或 HTTPS。");
+  const url = new URL(path, base.origin);
+  if (url.origin !== base.origin || !url.pathname.startsWith("/api/")) {
+    throw new Error("研究服务返回了无效的文件地址。");
+  }
+  return url.href;
+}
 
 export class ApiError extends Error {
   readonly code: string;
@@ -25,9 +43,9 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, init);
+    response = await fetch(resolveApiUrl(path), init);
   } catch {
-    throw new ApiError("无法连接本地研究服务，请确认服务已启动。", 0, "network_unavailable");
+    throw new ApiError("无法连接研究服务，请确认服务地址和连接状态。", 0, "network_unavailable");
   }
 
   if (!response.ok) {
@@ -58,6 +76,7 @@ async function readJsonBody(response: Response): Promise<unknown | null> {
 }
 
 export const api = {
+  workflow: () => request<WorkflowCatalog>("/api/workflow"),
   health: () => request<HealthResponse>("/api/health"),
   config: () => request<PublicConfig>("/api/config/public"),
   listRuns: () => request<{ runs: RunSnapshot[] }>("/api/runs"),
@@ -65,10 +84,11 @@ export const api = {
   createRun: (input: {
     topic: string;
     dataset: string;
-    mode: "auto" | "guided";
+    mode: "auto" | "manual";
     language: "en" | "zh";
+    review_stages: string[];
     model: string;
-    budgets: { max_calls: number; max_tokens: number; cpu_seconds: number };
+    budgets: BudgetLimits;
   }) =>
     request<RunSnapshot>("/api/runs", {
       method: "POST",
@@ -82,35 +102,34 @@ export const api = {
     return request<DatasetUploadResult>("/api/datasets", { method: "POST", body });
   },
   pause: (id: string) => request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/pause`, { method: "POST" }),
-  resume: (id: string, instruction?: string) =>
-    request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/resume`, {
-      method: "POST",
-      headers: instruction ? { "Content-Type": "application/json" } : undefined,
-      body: instruction ? JSON.stringify({ instruction }) : undefined,
+  // Continuation never carries approval or feedback.
+  resume: (id: string) => request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/resume`, { method: "POST" }),
+  clone: (id: string) => request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/clone`, { method: "POST" }),
+  decide: (id: string, stage: string, action: "approve" | "revise", decision: StageDecision) =>
+    request<CommandResult>(`/api/runs/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/${action}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(decision),
     }),
   cancel: (id: string) => request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
-  intervene: (id: string, instruction: string, restartFrom?: "literature" | "plan" | "writing") =>
+  intervene: (id: string, instruction: string, restartFrom?: string) =>
     request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/interventions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ instruction, restart_from: restartFrom }),
     }),
-  updateTokenBudget: (id: string, maxTokens: number) =>
-    request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/budgets`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ max_tokens: maxTokens }),
+  updateSettings: (id: string, settings: RunSettingsPatch) =>
+    request<RunSnapshot>(`/api/runs/${encodeURIComponent(id)}/settings`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
     }),
-  artifacts: (id: string) => request<{ artifacts: ArtifactRecord[] }>(`/api/runs/${encodeURIComponent(id)}/artifacts`),
+  artifacts: (id: string) => request<{ artifacts: ArtifactRecord[] }>(`/api/runs/${encodeURIComponent(id)}/artifacts?view=history`),
   exportRun: (id: string) => fetchBinary(`/api/runs/${encodeURIComponent(id)}/export`),
 };
 
 async function fetchBinary(path: string): Promise<Blob> {
   let response: Response;
   try {
-    response = await fetch(path);
+    response = await fetch(resolveApiUrl(path));
   } catch {
-    throw new ApiError("无法连接本地研究服务，请确认服务已启动。", 0, "network_unavailable");
+    throw new ApiError("无法连接研究服务，请确认服务地址和连接状态。", 0, "network_unavailable");
   }
   if (!response.ok) {
     const body = (await readJsonBody(response)) as ApiErrorBody | null;
@@ -132,12 +151,12 @@ export function subscribeToRunEvents(
 
   const connect = () => {
     if (stopped) return;
-    source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events?after=${lastSeq}`);
+    source = new EventSource(resolveApiUrl(`/api/runs/${encodeURIComponent(runId)}/events?after=${lastSeq}`));
     source.onopen = () => onConnection(true);
     source.onmessage = (message) => {
       try {
         const event = JSON.parse(message.data) as ResearchEvent;
-        if (event.run_id !== runId || !Number.isFinite(event.seq)) return;
+        if (event.run_id !== runId || !Number.isSafeInteger(event.seq) || event.seq <= lastSeq) return;
         lastSeq = Math.max(lastSeq, event.seq);
         onEvent(event);
       } catch {

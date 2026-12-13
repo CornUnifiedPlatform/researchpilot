@@ -1,0 +1,30 @@
+{
+  "health": [
+    {
+      "url": "http://127.0.0.1:5173/",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/health",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/workflow",
+      "status": 200
+    },
+    {
+      "url": "https://researchpilot.us-sanjose2.xsms.eu.org/",
+      "status": 200
+    },
+    {
+      "url": "https://researchpilot.us-sanjose2.xsms.eu.org/api/health",
+      "status": 200
+    },
+    {
+      "url": "https://researchpilot.us-sanjose2.xsms.eu.org/api/workflow",
+      "status": 200
+    }
+  ],
+  "unchanged_research_state": true,
+  "run_count": 5
+}
