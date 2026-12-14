@@ -316,15 +316,21 @@ def _execute_code_generation(
 
     # BUG-R6-01: Add explicit implementation constraints to prevent LLM
     # from substituting unrelated DL models for lightweight algorithms.
+    _has_gpu_hw = bool(hw_profile and hw_profile.get("has_gpu"))
     extra_guidance += (
         "\n\nIMPLEMENTATION CONSTRAINTS (MUST FOLLOW):\n"
         "- Implement EXACTLY the algorithm/method described in the topic.\n"
         "- Do NOT replace the stated method with a deep-learning proxy "
         "(e.g. ResNet, BERT, GPT, Gymnasium+SB3) unless the topic "
         "EXPLICITLY requires deep learning.\n"
-        "- Prefer lightweight CPU-friendly libraries (numpy, scipy, "
-        "sklearn, pandas) unless deep learning is inherent to the topic.\n"
-        "- The experiment MUST be self-contained and runnable without GPU.\n"
+        + (
+            "- Use torch.device('cuda' if torch.cuda.is_available() else 'cpu') on the available GPU "
+            "and keep total training wall time well within the time budget.\n"
+            if _has_gpu_hw
+            else "- Prefer lightweight CPU-friendly libraries (numpy, scipy, "
+            "sklearn, pandas) unless deep learning is inherent to the topic.\n"
+            "- The experiment MUST be self-contained and runnable without GPU.\n"
+        )
     )
 
     # --- Code generation: Beast Mode → CodeAgent → Legacy single-shot ---

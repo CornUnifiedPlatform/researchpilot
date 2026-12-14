@@ -77,7 +77,11 @@ class ResearchWorkflowEngine:
             "instructions": attempt["instructions"],
             "routing_feedback": attempt["routing_feedback"],
             "budgets": remaining(),
-            "options": {"max_research_loops": settings.max_research_loops},
+            "options": {
+                "max_research_loops": settings.max_research_loops,
+                "gpu_enabled": bool(settings.colab_gpu),
+                "gpu_type": settings.colab_gpu or "",
+            },
         }
         if recovery := attempt.get("analysis_recovery"):
             context["analysis_recovery"] = recovery

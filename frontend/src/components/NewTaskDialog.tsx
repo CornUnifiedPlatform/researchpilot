@@ -20,18 +20,18 @@ interface PresetTopic {
 
 const PRESET_TOPICS: PresetTopic[] = [
   {
-    label: "异常值回归对比",
-    topic: "Compare Huber regression, ordinary least squares, and ridge regression under Gaussian and heavy-tailed noise with 0%, 5%, and 15% response contamination across multiple seeds.",
+    label: "神经网络标签平滑与校准（GPU）",
+    topic: "Compare label smoothing, focal loss, and temperature scaling on compact ResNet-style CNNs trained on CIFAR-10 under clean and 15% symmetric label noise across multiple random seeds, evaluating test accuracy, Expected Calibration Error (ECE), and Brier score.",
     dataset: "auto",
     language: "en",
     reviewStages: ["hypothesis_gen", "experiment_design", "paper_draft"],
   },
   {
-    label: "Wine 缺失值分类",
-    topic: "评估 Wine 数据集在不同随机缺失比例（0%、10%、20%）下，逻辑回归与随机森林的分类准确率与稳定性差异。",
-    dataset: "wine",
-    language: "zh",
-    reviewStages: ["experiment_design", "paper_draft"],
+    label: "异常值回归对比",
+    topic: "Compare Huber regression, ordinary least squares, and ridge regression under Gaussian and heavy-tailed noise with 0%, 5%, and 15% response contamination across multiple seeds.",
+    dataset: "auto",
+    language: "en",
+    reviewStages: ["hypothesis_gen", "experiment_design", "paper_draft"],
   },
   {
     label: "Digits 降维分类",

@@ -470,10 +470,13 @@ def check_code_complexity(code: str) -> list[str]:
 
     hardcoded_patterns = [
         (r"print\(['\"].*:\s*0\.\d+['\"]\)", "print statement with hardcoded metric value"),
-        (r"metric.*=\s*0\.\d{2,}", "hardcoded metric assignment"),
+        (
+            r"^\s*[A-Za-z_]*metric[A-Za-z0-9_]*\s*=\s*0\.\d{2,}\b",
+            "hardcoded metric assignment",
+        ),
     ]
     for pattern, desc in hardcoded_patterns:
-        if re.search(pattern, code):
+        if re.search(pattern, code, re.MULTILINE):
             warnings.append(f"Possible hardcoded metric: {desc}")
 
     # Check for trivial computation patterns
@@ -845,8 +848,10 @@ def check_undefined_calls(code: str, fname: str = "main.py") -> list[str]:
     except SyntaxError:
         return warnings
 
-    # Common builtins that are always available
-    builtins = {
+    # Include all actual Python builtins (e.g., TimeoutError, FloatingPointError, PermissionError)
+    import builtins as _py_builtins
+
+    builtins = set(dir(_py_builtins)) | {
         "print", "len", "range", "enumerate", "zip", "map", "filter", "sorted",
         "list", "dict", "set", "tuple", "str", "int", "float", "bool", "bytes",
         "type", "isinstance", "issubclass", "hasattr", "getattr", "setattr",

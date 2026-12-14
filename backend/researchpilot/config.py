@@ -42,6 +42,8 @@ class Settings:
     max_event_payload_chars: int = 800
     execution_image: str = "researchpilot-cpu:1"
     docker_binary: str = "docker"
+    colab_gpu: str | None = None
+    colab_binary: str = "/root/.local/bin/colab"
     execution_timeout_seconds: int = 1200
     execution_memory_mb: int = 2048
     execution_cpus: float = 2.0
@@ -81,6 +83,8 @@ class Settings:
             preferred_model=value("RESEARCHPILOT_MODEL") or DEFAULT_MODEL,
             reasoning_effort=value("RESEARCHPILOT_REASONING_EFFORT") or "xhigh",
             execution_image=value("RESEARCHPILOT_EXECUTION_IMAGE") or "researchpilot-cpu:1",
+            colab_gpu=(value("RESEARCHPILOT_COLAB_GPU") or "").strip() or None,
+            colab_binary=value("RESEARCHPILOT_COLAB_BINARY") or "/root/.local/bin/colab",
             execution_output_mb=int(value("RESEARCHPILOT_EXECUTION_OUTPUT_MB") or 1024),
             execution_max_output_chars=int(
                 value("RESEARCHPILOT_EXECUTION_LOG_BYTES") or 16 * 1024 * 1024

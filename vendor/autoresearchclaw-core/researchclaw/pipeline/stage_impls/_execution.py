@@ -408,11 +408,14 @@ def _execute_iterative_refine(
     baseline_metric: float | None = None
     if runs_dir_path is not None:
         for run_file in sorted(runs_dir_path.glob("*.json"))[:40]:
+            if run_file.name == "results.json":
+                continue
             payload = _safe_json_loads(run_file.read_text(encoding="utf-8"), {})
             if not isinstance(payload, dict):
                 continue
-            # R5-5: Truncate stdout/stderr for context efficiency
+            # R5-5: Truncate stdout/stderr and omit bulky structured_results for context efficiency
             summary = dict(payload)
+            summary.pop("structured_results", None)
             if "stdout" in summary and isinstance(summary["stdout"], str):
                 lines = summary["stdout"].splitlines()
                 if len(lines) > 30:

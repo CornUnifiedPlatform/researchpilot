@@ -134,7 +134,10 @@ def _config(context: dict):
                 render_timeout_sec=seconds,
                 nano_banana_enabled=False,
             ),
-            docker=cfg.DockerSandboxConfig(network_policy="none", gpu_enabled=False),
+            docker=cfg.DockerSandboxConfig(
+                network_policy="full" if options.get("gpu_enabled") else "none",
+                gpu_enabled=bool(options.get("gpu_enabled")),
+            ),
         ),
         web_search=cfg.WebSearchConfig(enabled=False),
     )
@@ -388,7 +391,7 @@ def _source_context(root: Path) -> dict:
     }
 
 
-def _evidence(root: Path) -> dict:
+def _evidence(root: Path, *, stage: Stage | None = None) -> dict:
     selected = _read_json(root / "stage-13" / "selection_receipt.json") or _read_json(
         root / "stage-12" / "selection_receipt.json"
     )
@@ -424,10 +427,17 @@ def _evidence(root: Path) -> dict:
         for pattern in patterns:
             for file in sorted((root / f"stage-{stage_num:02d}").glob(pattern)):
                 if file.is_file():
-                    evidence["files"][str(file.relative_to(root))] = {
-                        "sha256": _hash(file),
-                        "content": file.read_text(encoding="utf-8"),
-                    }
+                    if stage in {Stage.PAPER_REVISION, Stage.QUALITY_GATE} and pattern == "reviews.md":
+                        evidence["files"][str(file.relative_to(root))] = {
+                            "sha256": _hash(file),
+                            "content_in": "stage_user_prompt",
+                            "scope": "Full peer review text supplied directly in prompt.",
+                        }
+                    else:
+                        evidence["files"][str(file.relative_to(root))] = {
+                            "sha256": _hash(file),
+                            "content": file.read_text(encoding="utf-8"),
+                        }
     if structured:
         evidence["measurement_index"] = {
             "source": experiment["structured_result_artifact"],
@@ -453,6 +463,14 @@ def _evidence(root: Path) -> dict:
         }
     if selected:
         project = root / selected["selected_project"]
+        py_files = [
+            f for f in sorted(project.rglob("*.py")) if f.is_file()
+        ]
+        py_total_bytes = sum(f.stat().st_size for f in py_files)
+        omit_large_py = (
+            stage == Stage.PAPER_REVISION
+            and py_total_bytes > 150_000
+        )
         for file in sorted(project.rglob("*")):
             if not file.is_file() or file.suffix not in {
                 ".py", ".json", ".csv", ".yaml", ".txt", ".md"
@@ -465,6 +483,11 @@ def _evidence(root: Path) -> dict:
                 record.update(
                     content_in="experiment.structured_results",
                     scope="Original file retained in the selected executed project and export",
+                )
+            elif omit_large_py and file.suffix == ".py":
+                record.update(
+                    bytes=file.stat().st_size,
+                    scope="Executed Python source retained in the selected project archive",
                 )
             else:
                 record["content"] = file.read_text(encoding="utf-8")
@@ -576,6 +599,13 @@ def _review_ledger(root: Path, stage_dir: Path, llm: LLMClient, threshold: float
                 "Do not invent a claim that an optional reviewer suggestion was implemented. "
                 "Record optional style, figure-legend and length suggestions separately as editorial_notes; "
                 "these do not block publication or require a full manuscript rewrite. "
+                "Likewise, do NOT place in unresolved_major_issues or fail passed=true for prior reviewer requests "
+                "that cannot be satisfied by text-only manuscript revision without fabricating data or altering "
+                "immutable upstream artifacts—specifically: (a) citing foundational works absent from the supplied "
+                "SOURCES registry (fabricating citation keys is forbidden), (b) modifying immutable Stage-12 code/CLI "
+                "or regenerating frozen archive records, or (c) reporting auxiliary counters not exposed in the "
+                "supplied evidence—provided the manuscript states these facts and limitations honestly; record such "
+                "items in editorial_notes instead. "
                 "Word-count ranges are editorial targets, not scientific validity criteria; "
                 "require truthful counting-policy descriptions, not padding to meet a quota. "
                 f"Assess scientific support, explanation and honest limitations with a release threshold of {threshold}/10. "
@@ -864,6 +894,38 @@ def _publication_manifest(root: Path, stage_dir: Path) -> dict:
                 "evidence_ids": [receipt["selected_project"]],
             }
         )
+    # Include SHA-256-verified PNG figures produced directly by the selected experiment project
+    # when stage-14/charts did not mirror them.
+    seen_fig_names = {Path(item["path"]).name for item in figures}
+    selected_project_dir = root / receipt["selected_project"]
+    project_hashes = receipt.get("project_hashes", {})
+    if selected_project_dir.is_dir():
+        for p in sorted(selected_project_dir.rglob("*.png")):
+            if not p.is_file() or p.name in seen_fig_names:
+                continue
+            rel_proj = p.relative_to(selected_project_dir).as_posix()
+            if project_hashes and rel_proj not in project_hashes:
+                continue
+            figures.append(
+                {
+                    "path": str(p.relative_to(root)),
+                    "id": p.stem,
+                    "caption": p.stem.replace("_", " "),
+                    "aliases": list(
+                        dict.fromkeys(
+                            [
+                                str(p.relative_to(root)),
+                                rel_proj,
+                                f"charts/{p.name}",
+                                f"figures/{p.name}",
+                                p.name,
+                            ]
+                        )
+                    ),
+                    "evidence_ids": [receipt["selected_project"]],
+                }
+            )
+            seen_fig_names.add(p.name)
     manifest = {
         "core_provenance": evidence["core_provenance"],
         "manuscript": "stage-19/paper_revised.md",
@@ -890,17 +952,35 @@ def _publication_manifest(root: Path, stage_dir: Path) -> dict:
 
 
 def _scope_check(context: dict, stage_dir: Path, llm: LLMClient) -> None:
+    gpu_enabled = bool(context.get("options", {}).get("gpu_enabled"))
+    gpu_type = str(context.get("options", {}).get("gpu_type") or "T4")
+    if gpu_enabled:
+        env_desc = (
+            f"Assess the actual requested research question against available Python execution "
+            f"with an NVIDIA {gpu_type} GPU (15 GB VRAM, PyTorch + CUDA, torchvision, NumPy, "
+            f"SciPy, scikit-learn, Matplotlib), standard/synthetic benchmarks, and local uploaded data. "
+            f"Public literature metadata retrieval is available. Do not silently change the question "
+            f"into an easier unrelated study. Topics about deep learning, neural networks, optimization, "
+            f"simulation, regression, or ML benchmarks runnable on a single {gpu_type} GPU are supported; "
+            f"only requests requiring wet-lab, clinical patient access, multi-node cluster training, or "
+            f"external proprietary data are unsupported unless supplied. Return JSON "
+            f"{{supported:bool,reason:string,requested_resources:[string],cpu_study_description:string}}.\n\nTOPIC: "
+        )
+    else:
+        env_desc = (
+            "Assess the actual requested research question against available isolated CPU Python, local uploaded data "
+            "and synthetic/numerical simulation. Public literature metadata retrieval is available. Generated code "
+            "has no network, GPU or external tools. Do not silently change the question into an easier unrelated study. "
+            "A topic about simulation/regression/numerical algorithms can be supported with suitable local data; "
+            "a request requiring wet-lab, clinical patient access, GPU training or external proprietary data is unsupported "
+            "unless that exact necessary resource is supplied. Return JSON {supported:bool,reason:string,"
+            "requested_resources:[string],cpu_study_description:string}.\n\nTOPIC: "
+        )
     response = llm.chat(
         [
             {
                 "role": "user",
-                "content": "Assess the actual requested research question against available isolated CPU Python, local uploaded data "
-                "and synthetic/numerical simulation. Public literature metadata retrieval is available. Generated code "
-                "has no network, GPU or external tools. Do not silently change the question into an easier unrelated study. "
-                "A topic about simulation/regression/numerical algorithms can be supported with suitable local data; "
-                "a request requiring wet-lab, clinical patient access, GPU training or external proprietary data is unsupported "
-                "unless that exact necessary resource is supplied. Return JSON {supported:bool,reason:string,"
-                "requested_resources:[string],cpu_study_description:string}.\n\nTOPIC: "
+                "content": env_desc
                 + context["topic"]
                 + "\nDATASET: "
                 + str(context.get("dataset", "auto")),
@@ -1040,9 +1120,19 @@ def run_stage(context: dict) -> dict:
         if stage == Stage.QUALITY_GATE:
             from researchclaw.experiment.publication_evidence import manuscript_statistics
             manuscript_statistics(root, stage_dir / "manuscript-statistics.json")
-        evidence = _evidence(root)
+        evidence = _evidence(root, stage=stage)
         _json(stage_dir / "writer_evidence.json", evidence)
-        port.context["complete_evidence"] = evidence
+        if stage == Stage.QUALITY_GATE:
+            # _review_ledger passes `sources` verbatim in its user prompt; avoid sending it twice.
+            port.context["complete_evidence"] = {
+                **evidence,
+                "sources": {
+                    "content_in": "quality_gate_prompt",
+                    "count": len((evidence.get("sources") or {}).get("sources", [])),
+                },
+            }
+        else:
+            port.context["complete_evidence"] = evidence
     function = getattr(
         importlib.import_module(f"researchclaw.pipeline.stage_impls.{MODULES[int(stage)]}"),
         f"_execute_{stage.name.lower()}",

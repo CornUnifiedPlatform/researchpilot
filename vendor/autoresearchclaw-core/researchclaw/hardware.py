@@ -62,8 +62,26 @@ def is_metric_name(name: str) -> bool:
         return False
     return True
 
-def detect_hardware(ssh_config=None):
-    return HardwareProfile(False, "cpu", "Isolated CPU", None, "cpu_only", "CPU-only isolated execution; no network or package installation.")
+def detect_hardware(ssh_config=None, *, gpu_enabled: bool = False, gpu_type: str = ""):
+    if gpu_enabled:
+        primary = (gpu_type or "L4").split(",")[0].strip() or "L4"
+        vram = {"G4": 48000, "A100": 40960, "L4": 22528, "T4": 15360}.get(primary.upper(), 22528)
+        return HardwareProfile(
+            True,
+            "cuda",
+            f"NVIDIA {primary} (Google Colab)",
+            vram,
+            "high",
+            "",
+        )
+    return HardwareProfile(
+        False,
+        "cpu",
+        "Isolated CPU",
+        None,
+        "cpu_only",
+        "CPU-only isolated execution; no network or package installation.",
+    )
 
 def ensure_torch_available(*args, **kwargs):
     raise RuntimeError("Host dependency installation is forbidden")

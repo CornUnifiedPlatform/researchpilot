@@ -31,6 +31,7 @@ emptyset varnothing forall exists nexists neg land lor wedge vee implies iff to 
 rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow uparrow downarrow
 times cdot circ ast star pm mp div otimes oplus perp parallel mid partial nabla infty ell hbar
 Re Im degree angle triangle top bot langle rangle lvert rvert lVert rVert vert Vert
+lfloor rfloor lceil rceil
 ldots cdots vdots ddots dots quad qquad space thinspace substack underset overset stackrel
 underbracket overbracket phantom vphantom hphantom smash limits nolimits displaystyle
 textstyle scriptstyle scriptscriptstyle cases begin end label ref eqref cite citep citet
@@ -59,6 +60,7 @@ _ENVIRONMENTS = {
     "vmatrix",
     "Vmatrix",
     "array",
+    "algorithm",
     "table",
     "table*",
     "tabular",
@@ -338,6 +340,9 @@ def prose_anchors(markdown: str) -> list[str]:
         r"^#{1,6}\s+(?:references|bibliography|参考文献)", _without_code_fences(markdown),
         maxsplit=1, flags=re.I | re.M
     )[0]
+    # Remove headings, Markdown table rows, and image lines BEFORE splitting inline math
+    # into newlines so table cells containing \(\pm\) or $...$ are never treated as prose.
+    text = re.sub(r"^\s*(?:#|\||!\[).*$", "", text, flags=re.M)
     text = re.sub(r"\$\$.*?\$\$|\\\[.*?\\\]", "\n", text, flags=re.S)
     text = re.sub(r"\\begin\{(\w+\*?)\}.*?\\end\{\1\}", "\n", text, flags=re.S)
     text = re.sub(r"\\(?:cite\w*|ref|eqref)\{[^}]+\}|\[@[^\]]+\]", "\n", text)
@@ -492,11 +497,15 @@ def render_paper(
         if in_references:
             i += 1
             continue
-        if image := re.match(r"^\s*!\[([^\]]*)\]\(([^)]+)\)\s*$", line):
+        if image := re.match(
+            r"^\s*!\[([^\]]*)\]\(([^)]+)\)(?:\s*\{#([A-Za-z0-9_.:-]+)\})?\s*$", line
+        ):
             flush()
             figure = figures_by_alias.get(image[2])
             if figure is None:
                 raise PublicationError("missing_figure", f"Unselected/missing figure: {image[2]}")
+            if image[3]:
+                figure_labels.setdefault(figure["id"], set()).add(image[3])
             body.append(figure_tex(figure, image[1]))
             i += 1
             continue
@@ -647,7 +656,10 @@ def _preamble(language: str, title: str, abstract: str) -> str:
         + fonts
         + r"""
 \usepackage[a4paper,margin=24mm]{geometry}
-\usepackage{amsmath,amssymb,booktabs,longtable,tabularx,array,graphicx,placeins}
+\usepackage{amsmath,amssymb,booktabs,longtable,tabularx,array,graphicx,placeins,float}
+\floatstyle{ruled}
+\newfloat{algorithm}{htbp}{loa}
+\floatname{algorithm}{Algorithm}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage{caption}
 \usepackage{fvextra}

@@ -11,8 +11,8 @@ ResearchPilot 是一个面向研究生和小型科研团队的科研智能体工
 1. **端到端 23 阶段科研闭环**：将一次研究划分为研究范围、文献与知识、综合与假设、实验设计、实验执行、分析与决策、论文写作与评审、质量核验与交付 8 大环节、23 个阶段，自动保存每个阶段的报告、中间产物与运行日志。
 2. **基于 openJiuwen Swarmflow 的多角色协同**：利用 `openjiuwen==0.1.19` 的 `run_swarmflow`、`DeepAgentSpec`、`WorkflowObserver`、`BudgetLedger`、`AbortSignal`、`InProcessMessager` 及 `Runner` 回调框架，统一调度文献分析、代码编写、数据分析、论文撰写与评审角色，实时同步进度、模型用量和重试诊断。
 3. **自动 / 手动混合运行与人工修订**：支持自动推进并在指定审核节点（如研究假设、实验设计、论文初稿）暂停确认，也支持全手动逐阶段审批；提出修改意见时可指定回退阶段，保留历史修订记录方便对比。
-4. **受限容器隔离执行**：生成的实验代码与 LaTeX 论文编译均在无网络、无密钥、资源受限的 Docker 容器中运行，避免污染宿主机环境。
-5. **结构化成果与一键复现包**：最终交付完整论文 PDF 以及配套源码、实验代码、原始数据、图表与清单：
+4. **混合隔离执行（Docker CPU + 可选 Colab GPU）**：常规统计与机器学习实验以及 LaTeX 论文编译在无网络、无密钥、资源受限的本地 Docker 容器中运行；配置 `RESEARCHPILOT_COLAB_GPU` 后，深度神经网络训练可自动路由至 Google Colab NVIDIA L4 / T4 GPU 隔离运行时，采用无状态轮询与 SHA-256 产物校验确保运行记录和实验图表完全可溯源。
+5. **结构化成果与一键复现包**：最终交付完整论文 PDF 以及配套源码、实验代码、原始数据、图表与清单（在线工作台已完整跑通 **LENS：CIFAR-10 ResNet-8 标签平滑与校准 GPU 深度研究** 与 **HARP：重尾数据稳健回归 CPU 研究** 两个 23 阶段全流程示例）：
    ```text
    paper.pdf
    paper-source/
@@ -47,10 +47,12 @@ bash scripts/start_local.sh
 ```dotenv
 OPENAI_API=https://your-provider.example/v1
 API_KEY=your-secret
-RESEARCHPILOT_MODEL=gpt-6-astra
-RESEARCHPILOT_REASONING_EFFORT=xhigh
+RESEARCHPILOT_MODEL=gpt-6.3-astra
+RESEARCHPILOT_REASONING_EFFORT=medium
 RESEARCHPILOT_DATA_DIR=./data
 RESEARCHPILOT_EXECUTION_IMAGE=researchpilot-cpu:1
+# 可选：启用 Google Colab GPU 远端训练（按优先级依次尝试，如 L4,T4）
+# RESEARCHPILOT_COLAB_GPU=L4,T4
 ```
 
 2. 安装依赖、构建执行镜像并启动后端：

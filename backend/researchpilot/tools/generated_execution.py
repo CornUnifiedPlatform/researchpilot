@@ -86,6 +86,8 @@ class GeneratedExecutionService:
         self.settings = settings
         self.image = getattr(settings, "execution_image", "researchpilot-cpu:1")
         self.docker = getattr(settings, "docker_binary", "docker")
+        self.colab_gpu = getattr(settings, "colab_gpu", None)
+        self.colab_binary = getattr(settings, "colab_binary", "/root/.local/bin/colab")
         self.timeout = int(getattr(settings, "execution_timeout_seconds", 1200))
         self.memory_mb = int(getattr(settings, "execution_memory_mb", 2048))
         self.cpus = float(getattr(settings, "execution_cpus", 2.0))
@@ -574,6 +576,452 @@ class GeneratedExecutionService:
                         "execution_cleanup_failed", "Could not remove execution container."
                     )
 
+    def _colab_env(self) -> dict[str, str]:
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin") + ":/root/.local/bin",
+            "HOME": os.environ.get("HOME", "/root"),
+            "LANG": "C.UTF-8",
+        }
+        return env
+
+    async def _colab_command(
+        self,
+        args: list[str],
+        *,
+        timeout: float = 120,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> dict:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                self.colab_binary,
+                *args,
+                env=self._colab_env(),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+        except (OSError, ValueError) as exc:
+            raise IsolationError(
+                "colab_unavailable", f"Colab CLI unavailable: {self.colab_binary}"
+            ) from exc
+        start = time.monotonic()
+        captured: dict[str, bytes] = {}
+
+        async def drain(stream: asyncio.StreamReader, name: str) -> None:
+            data = bytearray()
+            while chunk := await stream.read(16_384):
+                if len(data) < self.max_output:
+                    data.extend(chunk[: self.max_output - len(data)])
+            captured[name] = bytes(data)
+
+        readers = [
+            asyncio.create_task(drain(process.stdout, "stdout")),
+            asyncio.create_task(drain(process.stderr, "stderr")),
+        ]
+        waiter = asyncio.create_task(process.wait())
+        timed_out = stopped = False
+        try:
+            while not waiter.done():
+                timed_out = time.monotonic() - start >= timeout
+                stopped = bool(cancelled())
+                if timed_out or stopped:
+                    break
+                await asyncio.wait({waiter}, timeout=0.1)
+        finally:
+            if process.returncode is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            await asyncio.wait_for(waiter, timeout=5)
+            await asyncio.wait_for(asyncio.gather(*readers), timeout=5)
+        return {
+            "returncode": process.returncode,
+            "stdout": captured.get("stdout", b"").decode("utf-8", "replace"),
+            "stderr": captured.get("stderr", b"").decode("utf-8", "replace"),
+            "elapsed_seconds": round(time.monotonic() - start, 6),
+            "timed_out": timed_out,
+            "cancelled": stopped,
+        }
+
+    def _project_uses_gpu(self, project: Path) -> bool:
+        pattern = re.compile(r"\b(torch|torchvision|torchaudio|cuda|jax)\b")
+        for path in project.rglob("*.py"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                if pattern.search(path.read_text(encoding="utf-8", errors="ignore")):
+                    return True
+            except OSError:
+                continue
+        return False
+
+    async def _execute_colab_gpu(
+        self,
+        project: Path,
+        entry: str,
+        args: list[str],
+        payload: dict,
+        cancelled: Callable[[], bool],
+    ) -> dict:
+        timeout = self._timeout(payload)
+        if cancelled():
+            return {
+                "returncode": -1,
+                "stdout": "",
+                "stderr": "Cancelled before execution.",
+                "elapsed_seconds": 0.0,
+                "timeout_seconds": timeout,
+                "timed_out": False,
+                "cancelled": True,
+                "artifacts": [],
+            }
+        overrides = payload.get("env_overrides") or {}
+        if not isinstance(overrides, dict) or any(
+            key not in _ENV_ALLOWLIST
+            or not isinstance(value, (str, int))
+            or len(str(value)) > 64
+            or "\x00" in str(value)
+            for key, value in overrides.items()
+        ):
+            raise IsolationError(
+                "invalid_execution_request", "Environment override not allowed."
+            )
+        session = "rp-" + uuid.uuid4().hex[:8]
+        started = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="researchpilot-colab-") as temporary:
+            temporary_root = Path(temporary)
+            inputs = temporary_root / "input"
+            inputs.mkdir(mode=0o755)
+            input_manifest = self._stage_inputs(project, inputs)
+            input_tar = temporary_root / "input.tar"
+            with tarfile.open(input_tar, "w") as bundle:
+                for rel in sorted(input_manifest):
+                    bundle.add(inputs / rel, arcname=rel, recursive=False)
+            archive = temporary_root / "output.tar"
+            result_json_local = temporary_root / "rp_result.json"
+            staged_outputs = temporary_root / "outputs"
+            staged_outputs.mkdir()
+
+            runner_script = temporary_root / "rp_colab_runner.py"
+            runner_code = f"""
+import json, os, shutil, subprocess, tarfile, time
+from pathlib import Path
+
+WORK = Path('/content/rp_work')
+if WORK.exists():
+    shutil.rmtree(WORK)
+WORK.mkdir(parents=True, exist_ok=True)
+with tarfile.open('/content/input.tar', 'r:*') as tf:
+    tf.extractall(WORK)
+for p in WORK.rglob('*'):
+    if p.is_file():
+        os.utime(p, ({_INPUT_MTIME}, {_INPUT_MTIME}))
+
+env = dict(os.environ)
+env['MPLBACKEND'] = 'Agg'
+env['PYTHONDONTWRITEBYTECODE'] = '1'
+env['PYTHONUNBUFFERED'] = '1'
+for k, v in {json.dumps({str(k): str(v) for k, v in overrides.items()})}.items():
+    env[k] = v
+
+gpu_name = 'unknown'
+try:
+    import torch
+    if torch.cuda.is_available():
+        gpu_name = torch.cuda.get_device_name(0)
+except Exception:
+    pass
+
+# Pre-populate /opt/datasets for standard torchvision benchmarks if referenced by the project.
+try:
+    src_blob = '\\n'.join(
+        p.read_text(encoding='utf-8', errors='ignore')
+        for p in WORK.rglob('*.py')
+        if p.is_file()
+    )
+    ds_root = Path('/opt/datasets')
+    ds_root.mkdir(parents=True, exist_ok=True)
+    if 'CIFAR10' in src_blob and not (ds_root / 'cifar-10-batches-py').exists():
+        import torchvision
+        torchvision.datasets.CIFAR10(root=str(ds_root), train=True, download=True)
+        torchvision.datasets.CIFAR10(root=str(ds_root), train=False, download=True)
+    if 'CIFAR100' in src_blob and not (ds_root / 'cifar-100-python').exists():
+        import torchvision
+        torchvision.datasets.CIFAR100(root=str(ds_root), train=True, download=True)
+        torchvision.datasets.CIFAR100(root=str(ds_root), train=False, download=True)
+    if 'FashionMNIST' in src_blob and not (ds_root / 'FashionMNIST').exists():
+        import torchvision
+        torchvision.datasets.FashionMNIST(root=str(ds_root), train=True, download=True)
+        torchvision.datasets.FashionMNIST(root=str(ds_root), train=False, download=True)
+    if 'MNIST' in src_blob and 'FashionMNIST' not in src_blob and not (ds_root / 'MNIST').exists():
+        import torchvision
+        torchvision.datasets.MNIST(root=str(ds_root), train=True, download=True)
+        torchvision.datasets.MNIST(root=str(ds_root), train=False, download=True)
+except Exception:
+    pass
+
+content_before = set(os.listdir('/content')) if os.path.isdir('/content') else set()
+t0 = time.monotonic()
+timed_out = False
+try:
+    proc = subprocess.run(
+        ['python3', '-B', {json.dumps(entry)}, *{json.dumps(args)}],
+        cwd=str(WORK),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout={int(math.ceil(timeout))},
+        check=False,
+    )
+    rc, out, err = proc.returncode, proc.stdout, proc.stderr
+except subprocess.TimeoutExpired as exc:
+    timed_out = True
+    rc = -1
+    out = (exc.stdout or '') if isinstance(exc.stdout, str) else ''
+    err = ((exc.stderr or '') if isinstance(exc.stderr, str) else '') + '\\nTimed out on Colab GPU.'
+elapsed = round(time.monotonic() - t0, 6)
+
+# Collect lightweight scientific outputs if the script wrote into a sibling /content/<dir>.
+_keep_exts = {{'.json', '.csv', '.tsv', '.yaml', '.yml', '.md', '.txt', '.png', '.pdf', '.svg'}}
+for name in sorted(set(os.listdir('/content')) - content_before):
+    cand = Path('/content') / name
+    if not cand.is_dir() or name in {{'rp_work', 'sample_data'}}:
+        continue
+    for p in sorted(cand.rglob('*')):
+        if not p.is_file() or p.is_symlink():
+            continue
+        if p.suffix.lower() not in _keep_exts or p.stat().st_size > 25 * 1024 * 1024:
+            continue
+        rel = p.relative_to(cand)
+        dst = WORK / rel
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst)
+
+denied_list = {json.dumps(sorted(_DENIED_NAMES))}
+with tarfile.open('/content/output.tar', 'w') as tf:
+    for p in sorted(WORK.rglob('*')):
+        if not p.is_file() or p.is_symlink():
+            continue
+        _heavy_exts = {{'.pt', '.pth', '.ckpt', '.bin', '.npz'}}
+        if p.suffix.lower() in _heavy_exts and p.stat().st_size > 20 * 1024 * 1024:
+            continue
+        rel = p.relative_to(WORK)
+        if '__pycache__' in rel.parts or any(part in denied_list for part in rel.parts):
+            continue
+        tf.add(p, arcname=rel.as_posix(), recursive=False)
+
+Path('/content/rp_result.json.tmp').write_text(
+    json.dumps({{
+        'returncode': rc,
+        'stdout': out[-{self.max_output}:],
+        'stderr': err[-{self.max_output}:],
+        'timed_out': timed_out,
+        'elapsed_seconds': elapsed,
+        'gpu_name': gpu_name,
+    }}),
+    encoding='utf-8',
+)
+os.replace('/content/rp_result.json.tmp', '/content/rp_result.json')
+Path('/content/rp_done.flag').write_text('done', encoding='utf-8')
+print('RP_COLAB_DONE', rc, gpu_name, elapsed)
+"""
+            runner_script.write_text(runner_code, encoding="utf-8")
+
+            created_ok = False
+            allocated_gpu = str(self.colab_gpu)
+            try:
+                candidates = [
+                    item.strip()
+                    for item in str(self.colab_gpu or "T4").split(",")
+                    if item.strip()
+                ]
+                last_created: dict | None = None
+                for gpu_variant in candidates:
+                    created = await self._colab_command(
+                        ["new", "-s", session, "--gpu", gpu_variant],
+                        timeout=45,
+                        cancelled=cancelled,
+                    )
+                    last_created = created
+                    if created["cancelled"]:
+                        return {**created, "timeout_seconds": timeout, "artifacts": []}
+                    if created["returncode"] == 0:
+                        allocated_gpu = gpu_variant
+                        created_ok = True
+                        break
+                    await self._colab_command(["stop", "-s", session], timeout=15)
+                if not created_ok:
+                    err_text = (
+                        (last_created or {}).get("stderr")
+                        or (last_created or {}).get("stdout")
+                        or ""
+                    )
+                    raise IsolationError(
+                        "colab_unavailable",
+                        f"Cannot allocate Colab GPU ({','.join(candidates)}): {err_text[:500]}",
+                    )
+
+                uploaded = await self._colab_command(
+                    ["upload", "-s", session, str(input_tar), "/content/input.tar"],
+                    timeout=90,
+                    cancelled=cancelled,
+                )
+                if uploaded["returncode"] != 0:
+                    raise IsolationError(
+                        "colab_upload_failed",
+                        "Cannot upload inputs to Colab: "
+                        + (uploaded["stderr"] or uploaded["stdout"])[:500],
+                    )
+
+                uploaded_runner = await self._colab_command(
+                    [
+                        "upload",
+                        "-s",
+                        session,
+                        str(runner_script),
+                        "/content/rp_colab_runner.py",
+                    ],
+                    timeout=60,
+                    cancelled=cancelled,
+                )
+                if uploaded_runner["returncode"] != 0:
+                    raise IsolationError(
+                        "colab_upload_failed",
+                        "Cannot upload runner script to Colab: "
+                        + (uploaded_runner["stderr"] or uploaded_runner["stdout"])[:500],
+                    )
+
+                launcher_script = temporary_root / "rp_colab_launcher.py"
+                launcher_script.write_text(
+                    "import subprocess\n"
+                    "log_f = open('/content/rp_runner.log', 'w')\n"
+                    "subprocess.Popen(\n"
+                    "    ['python3', '/content/rp_colab_runner.py'],\n"
+                    "    stdout=log_f,\n"
+                    "    stderr=subprocess.STDOUT,\n"
+                    "    start_new_session=True,\n"
+                    ")\n"
+                    "print('RP_COLAB_LAUNCHED')\n",
+                    encoding="utf-8",
+                )
+                executed = await self._colab_command(
+                    ["exec", "-s", session, "--timeout", "45", "-f", str(launcher_script)],
+                    timeout=60,
+                    cancelled=cancelled,
+                )
+                if executed["cancelled"]:
+                    return {**executed, "timeout_seconds": timeout, "artifacts": []}
+                if executed["returncode"] != 0:
+                    return {
+                        "returncode": executed["returncode"] or -1,
+                        "stdout": executed["stdout"],
+                        "stderr": executed["stderr"] or "Failed to launch Colab GPU runner.",
+                        "elapsed_seconds": round(time.monotonic() - started, 6),
+                        "timeout_seconds": timeout,
+                        "timed_out": executed["timed_out"],
+                        "cancelled": False,
+                        "artifacts": [],
+                    }
+
+                # Poll via stateless HTTP `colab ls` so long GPU runs never hang on WebSocket drops.
+                poll_deadline = time.monotonic() + timeout + 120
+                done_detected = False
+                while time.monotonic() < poll_deadline:
+                    if cancelled():
+                        return {
+                            "returncode": -1,
+                            "stdout": "",
+                            "stderr": "Cancelled during Colab GPU execution.",
+                            "elapsed_seconds": round(time.monotonic() - started, 6),
+                            "timeout_seconds": timeout,
+                            "timed_out": False,
+                            "cancelled": True,
+                            "artifacts": [],
+                        }
+                    listing = await self._colab_command(
+                        ["ls", "-s", session, "/content"],
+                        timeout=30,
+                        cancelled=cancelled,
+                    )
+                    if listing["cancelled"]:
+                        return {**listing, "timeout_seconds": timeout, "artifacts": []}
+                    entries = {
+                        line.strip().rstrip("/")
+                        for line in listing["stdout"].splitlines()
+                        if line.strip()
+                    }
+                    if "rp_done.flag" in entries or "rp_result.json" in entries:
+                        done_detected = True
+                        break
+                    for _ in range(16):
+                        if cancelled() or time.monotonic() >= poll_deadline:
+                            break
+                        await asyncio.sleep(0.5)
+
+                if not done_detected:
+                    executed["timed_out"] = True
+
+                dl_res = await self._colab_command(
+                    ["download", "-s", session, "/content/rp_result.json", str(result_json_local)],
+                    timeout=60,
+                )
+                if dl_res["returncode"] != 0 or not result_json_local.is_file():
+                    return {
+                        "returncode": executed["returncode"] or -1,
+                        "stdout": executed["stdout"],
+                        "stderr": executed["stderr"] or "Colab runner produced no result JSON.",
+                        "elapsed_seconds": round(time.monotonic() - started, 6),
+                        "timeout_seconds": timeout,
+                        "timed_out": executed["timed_out"],
+                        "cancelled": False,
+                        "artifacts": [],
+                    }
+                remote = json.loads(result_json_local.read_text(encoding="utf-8"))
+                written: list[str] = []
+                output_manifest: dict[str, str] = {}
+                if not remote.get("timed_out"):
+                    dl_tar = await self._colab_command(
+                        ["download", "-s", session, "/content/output.tar", str(archive)],
+                        timeout=120,
+                    )
+                    if dl_tar["returncode"] == 0 and archive.is_file():
+                        output_manifest = self._import_outputs(
+                            archive,
+                            project,
+                            staged_outputs,
+                            written=written,
+                        )
+                return {
+                    "returncode": int(remote["returncode"]),
+                    "stdout": str(remote.get("stdout", "")),
+                    "stderr": str(remote.get("stderr", "")),
+                    "elapsed_seconds": round(time.monotonic() - started, 6),
+                    "timeout_seconds": timeout,
+                    "timed_out": bool(remote.get("timed_out", False)),
+                    "cancelled": False,
+                    "artifacts": sorted(written),
+                    "provenance": {
+                        "runtime": "colab-gpu",
+                        "policy": "colab-gpu-v1",
+                        "gpu": allocated_gpu,
+                        "gpu_name": str(remote.get("gpu_name", allocated_gpu)),
+                        "session": session,
+                        "input_sha256": input_manifest,
+                        "output_sha256": output_manifest,
+                    },
+                }
+            finally:
+                if created_ok:
+                    try:
+                        await asyncio.shield(
+                            self._colab_command(["stop", "-s", session], timeout=30)
+                        )
+                    except Exception:
+                        pass
+
     async def run_project(
         self,
         payload: dict,
@@ -598,7 +1046,12 @@ class GeneratedExecutionService:
             or any(not isinstance(arg, str) or len(arg) > 4096 or "\x00" in arg for arg in args)
         ):
             raise IsolationError("invalid_execution_request", "Invalid program arguments.")
-        result = await self._execute(project, ["python", "-B", entry, *args], payload, cancelled)
+        if self.colab_gpu and self._project_uses_gpu(project):
+            result = await self._execute_colab_gpu(project, entry, args, payload, cancelled)
+        else:
+            result = await self._execute(
+                project, ["python", "-B", entry, *args], payload, cancelled
+            )
         for name in ("metrics.json", "results.json"):
             path = project / name
             if name in result["artifacts"] and path.stat().st_size <= 1024 * 1024:

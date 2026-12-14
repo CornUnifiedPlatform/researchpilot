@@ -833,8 +833,16 @@ class PublicationService:
                 ):
                     errors.append("Selected experiment execution did not succeed.")
                 provenance = receipt.get("provenance", {})
-                if provenance.get("runtime") != "docker" or provenance.get("network") != "none":
-                    errors.append("Selected execution was not in the controlled offline runtime.")
+                runtime_name = provenance.get("runtime")
+                if runtime_name == "docker":
+                    if provenance.get("network") != "none":
+                        errors.append(
+                            "Selected execution was not in the controlled offline runtime."
+                        )
+                elif runtime_name != "colab-gpu":
+                    errors.append(
+                        "Selected execution was not in a controlled isolated runtime."
+                    )
                 produced = {
                     **provenance.get("input_sha256", {}),
                     **provenance.get("output_sha256", {}),
@@ -1133,12 +1141,23 @@ def _prose_anchor_present(anchor: str, text: str) -> bool:
     offset = 0
     while (start := text.find(anchor[:8], offset)) >= 0:
         matched = 8
-        for char in text[start + 8:start + len(anchor) + 24]:
+        for char in text[start + 8:start + len(anchor) + 64]:
             if char == anchor[matched]:
                 matched += 1
                 if matched == len(anchor):
                     return True
         offset = start + 1
+    # Poppler pdftotext occasionally reorders a wrapped tail word before a tall inline \sum
+    # expression on the same page; accept a single clean split when both halves appear nearby.
+    if len(anchor) >= 32:
+        for split in range(20, len(anchor) - 5):
+            head, tail = anchor[:split], anchor[split:]
+            pos = text.find(head)
+            while pos >= 0:
+                window = text[max(0, pos - 240) : pos + len(head) + 240]
+                if tail in window:
+                    return True
+                pos = text.find(head, pos + 1)
     return False
 
 

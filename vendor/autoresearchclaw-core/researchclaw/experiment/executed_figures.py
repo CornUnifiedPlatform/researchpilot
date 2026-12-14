@@ -167,8 +167,12 @@ def review_executed_figures(run_dir: Path, stage_dir: Path, llm: Any, *, topic: 
     execution_path = _contained(run_dir, receipt["execution_receipt"])
     execution = json.loads(execution_path.read_text())
     provenance = execution.get("provenance", {})
-    if provenance.get("runtime") != "docker" or provenance.get("network") != "none":
-        raise ValueError("Executed figures require the selected controlled offline execution")
+    runtime_name = provenance.get("runtime")
+    if runtime_name == "docker":
+        if provenance.get("network") != "none":
+            raise ValueError("Executed figures require the selected controlled offline execution")
+    elif runtime_name != "colab-gpu":
+        raise ValueError("Executed figures require the selected controlled isolated execution")
     produced = {**provenance.get("input_sha256", {}), **provenance.get("output_sha256", {})}
     result_artifact = selected["structured_result_artifact"]
     result_parent = Path(result_artifact["project_relative_path"]).parent

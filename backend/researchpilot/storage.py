@@ -1452,8 +1452,9 @@ class SQLiteStore:
             now = utc_now().isoformat()
             routing_feedback = self._effective_routing_feedback(state, stage)
             if stage == "paper_revision":
-                # A quality loop edits the exact manuscript just reviewed. It is
-                # historical editing input, never an approved predecessor result.
+                # A quality loop or human intervention edits the exact latest revised
+                # manuscript rather than discarding prior revisions back to stage-17 draft.
+                seeded_previous = False
                 for feedback in reversed(routing_feedback):
                     if feedback["origin_stage"] != "quality_gate":
                         continue
@@ -1472,7 +1473,35 @@ class SQLiteStore:
                             and hashlib.sha256(source.read_bytes()).hexdigest() == item["sha256"]
                         ):
                             inputs.append({**item, "relative_path": "stage-19/previous-paper.md"})
+                            seeded_previous = True
                     break
+                if not seeded_previous:
+                    prior_revised = connection.execute(
+                        "SELECT relative_path, sha256, execution_id FROM artifacts "
+                        "WHERE run_id=? AND stage='paper_revision' AND name='paper_revised.md' "
+                        "ORDER BY created_at DESC LIMIT 1",
+                        (run_id,),
+                    ).fetchone()
+                    if prior_revised:
+                        source = self.run_root(run_id) / prior_revised[0]
+                        try:
+                            source.resolve().relative_to(self.run_root(run_id).resolve())
+                            if (
+                                source.is_file()
+                                and hashlib.sha256(source.read_bytes()).hexdigest()
+                                == prior_revised[1]
+                            ):
+                                inputs.append(
+                                    {
+                                        "stage": "paper_revision",
+                                        "path": str(source),
+                                        "relative_path": "stage-19/previous-paper.md",
+                                        "sha256": prior_revised[1],
+                                        "execution_id": prior_revised[2],
+                                    }
+                                )
+                        except ValueError:
+                            pass
             instructions = [
                 "Effective research repair directions from an earlier execution. "
                 "Treat these as requirements to address and recheck, not as current scientific "

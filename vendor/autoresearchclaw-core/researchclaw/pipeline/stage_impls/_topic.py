@@ -96,7 +96,8 @@ Investigate the topic with emphasis on reproducible methods and measurable outco
     # --- Hardware detection (GPU / MPS / CPU) ---
     # When using ssh_remote, detect hardware on the remote host instead of locally
     _ssh_cfg = config.experiment.ssh_remote if config.experiment.mode == "ssh_remote" else None
-    hw = detect_hardware(ssh_config=_ssh_cfg)
+    _gpu_enabled = bool(getattr(config.experiment.docker, "gpu_enabled", False))
+    hw = detect_hardware(ssh_config=_ssh_cfg, gpu_enabled=_gpu_enabled, gpu_type="L4")
     (stage_dir / "hardware_profile.json").write_text(
         json.dumps(hw.to_dict(), indent=2), encoding="utf-8"
     )

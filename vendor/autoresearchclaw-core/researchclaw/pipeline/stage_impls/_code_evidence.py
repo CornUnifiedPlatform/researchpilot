@@ -76,7 +76,10 @@ def execution_evidence(
         project = Path(receipt.get("payload", {}).get("project_dir", "")).resolve()
         if project_dir is not None and project != project_dir.resolve():
             continue
-        if not project.is_relative_to(stage_dir.resolve()) or provenance.get("runtime") != "docker":
+        if not project.is_relative_to(stage_dir.resolve()) or provenance.get("runtime") not in {
+            "docker",
+            "colab-gpu",
+        }:
             continue
         if any(
             inputs.get(name) != digest or outputs.get(name) != digest
